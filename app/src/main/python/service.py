@@ -330,8 +330,17 @@ def restore_backup_base64(encoded):
                     raise ValueError("备份包含重复文件路径")
                 seen.add(name)
                 if name == "manifest.json":
-                    if info.is_dir():
+                    mode = (info.external_attr >> 16) & 0xFFFF
+                    if (info.is_dir() or stat.S_ISLNK(mode)
+                            or stat.S_IFMT(mode) not in (0, stat.S_IFREG)
+                            or info.flag_bits & 0x1):
                         raise ValueError("备份清单格式错误")
+                    if info.file_size > 5 * 1024 * 1024:
+                        raise ValueError("备份清单超过5MB限制")
+                    if info.file_size and (
+                            info.compress_size == 0
+                            or info.file_size > max(1, info.compress_size) * 200):
+                        raise ValueError("备份清单压缩比异常")
                     manifest = json.loads(archive.read(info).decode("utf-8"))
                     continue
                 if (not name or name.startswith("/") or "\\" in name or "\x00" in name
@@ -519,6 +528,7 @@ def learning_status_json(): return _json_call("get_learning_status")
 
 
 @_synchronized
+@_synchronized
 def audit_predictions():
     """Settle one valid saved forecast per issue against verified special numbers."""
     _ready()
@@ -614,6 +624,7 @@ def audit_predictions():
         ),
     }
 
+@_synchronized
 @_synchronized
 def generate_next_prediction():
     """Create the next forecast once and verify that it was persisted."""
