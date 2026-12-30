@@ -15,7 +15,7 @@ def initialize(data_dir):
     # Rebind all V3.3.3 runtime paths, including paths omitted by legacy set_dir().
     join = lambda name: os.path.join(path, name)
     engine.BASE_DIR = path
-    engine.SOURCE_HISTORY_FILE = join("lottery_history.json")
+    # Preserve the engine migration rule: prefer legacy V3.2 history when present.
     engine.HISTORY_FILE = join("lottery_history_v33.json")
     engine.PRED_FILE = join("prediction_records_v33.json")
     engine.CONFIG_FILE = join("system_config_v33.json")
