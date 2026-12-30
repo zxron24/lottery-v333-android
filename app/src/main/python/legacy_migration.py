@@ -1,0 +1,161 @@
+# -*- coding: utf-8 -*-
+"""Create a V3.3.3-compatible migration ZIP from a Pydroid data directory.
+
+This module uses only the Python standard library and never modifies source files.
+"""
+import argparse
+import hashlib
+import json
+import os
+import stat
+import zipfile
+
+BACKUP_FORMAT = "lottery-v3333-full-backup"
+MAX_BYTES = 100 * 1024 * 1024
+
+# Canonical target name -> accepted source names, in preference order.
+FILE_ALIASES = {
+    "lottery_history_v33.json": (
+        "lottery_history_v33.json", "lottery_history_v32.json", "lottery_history.json",
+    ),
+    "prediction_records_v33.json": (
+        "prediction_records_v33.json", "prediction_records_v32.json",
+    ),
+    "system_config_v33.json": (
+        "system_config_v33.json", "system_config_v32.json",
+    ),
+    "weights_official.json": ("weights_official.json",),
+    "model_audit_report_v33.json": (
+        "model_audit_report_v33.json", "model_audit_report_v32.json",
+    ),
+    "bayes_research_report_v33.json": (
+        "bayes_research_report_v33.json", "bayes_research_report_v32.json",
+    ),
+    "auto_learning_report_v33.json": (
+        "auto_learning_report_v33.json", "auto_learning_report_v32.json",
+    ),
+    "auto_data_source_v333.json": (
+        "auto_data_source_v333.json", "auto_data_source_v332.json",
+    ),
+    "auto_data_conflicts_v333.json": (
+        "auto_data_conflicts_v333.json", "auto_data_conflicts_v332.json",
+    ),
+    "weights_research.json": ("weights_research.json",),
+    "weights_candidate.json": ("weights_candidate.json",),
+    "blind_ledger.jsonl": ("blind_ledger.jsonl",),
+    "blind_ledger.jsonl.head": ("blind_ledger.jsonl.head",),
+}
+BACKUP_DIR_ALIASES = ("lottery_backup_v33", "lottery_backup_v32")
+
+
+def _safe_regular_file(path):
+    try:
+        mode = os.lstat(path).st_mode
+    except OSError:
+        return False
+    return stat.S_ISREG(mode) and not stat.S_ISLNK(mode)
+
+
+def export_pydroid_backup(source_dir, output_path):
+    """Export recognized engine files; source remains untouched."""
+    source_dir = os.path.abspath(source_dir)
+    output_path = os.path.abspath(output_path)
+    if not os.path.isdir(source_dir):
+        raise ValueError("Pydroid数据目录不存在")
+    if os.path.commonpath([source_dir, output_path]) == source_dir:
+        raise ValueError("备份文件不能写入源数据目录")
+    selected = {}
+    for target, aliases in FILE_ALIASES.items():
+        for alias in aliases:
+            candidate = os.path.join(source_dir, alias)
+            if _safe_regular_file(candidate):
+                selected[target] = candidate
+                break
+    if "lottery_history_v33.json" not in selected:
+        raise ValueError("未找到历史开奖文件（lottery_history_v33.json / v32.json / lottery_history.json）")
+
+    entries = dict(selected)
+    for directory in BACKUP_DIR_ALIASES:
+        base = os.path.join(source_dir, directory)
+        if not os.path.isdir(base) or os.path.islink(base):
+            continue
+        for root, dirs, names in os.walk(base, followlinks=False):
+            dirs[:] = [d for d in dirs if not os.path.islink(os.path.join(root, d))]
+            for filename in sorted(names):
+                full = os.path.join(root, filename)
+                if not _safe_regular_file(full):
+                    continue
+                rel = os.path.relpath(full, source_dir).replace(os.sep, "/")
+                if rel.startswith("../") or rel.startswith("/") or "\\" in rel:
+                    raise ValueError("发现不安全的备份目录路径")
+                entries[rel] = full
+
+    total = sum(os.path.getsize(p) for p in entries.values())
+    if total > MAX_BYTES:
+        raise ValueError("可迁移数据超过100MB限制")
+    files = []
+    written = 0
+    try:
+        parent = os.path.dirname(output_path)
+        if not os.path.isdir(parent):
+            raise ValueError("备份输出目录不存在")
+        with zipfile.ZipFile(output_path, "w", compression=zipfile.ZIP_DEFLATED) as archive:
+            for rel, full in sorted(entries.items()):
+                digest = hashlib.sha256()
+                size = 0
+                info = zipfile.ZipInfo(rel)
+                info.compress_type = zipfile.ZIP_DEFLATED
+                with open(full, "rb") as source, archive.open(info, "w") as target:
+                    while True:
+                        chunk = source.read(64 * 1024)
+                        if not chunk:
+                            break
+                        size += len(chunk)
+                        written += len(chunk)
+                        if written > MAX_BYTES:
+                            raise ValueError("源数据在导出期间增长，超过100MB限制")
+                        digest.update(chunk)
+                        target.write(chunk)
+                if size != os.path.getsize(full):
+                    raise ValueError("源文件在导出期间发生变化：" + rel)
+                files.append({"path": rel, "size": size, "sha256": digest.hexdigest()})
+            manifest = {
+                "format": BACKUP_FORMAT, "version": 1,
+                "file_count": len(files), "total_bytes": written, "files": files,
+            }
+            archive.writestr("manifest.json", json.dumps(
+                manifest, ensure_ascii=False, sort_keys=True
+            ).encode("utf-8"))
+        if os.path.getsize(output_path) > MAX_BYTES:
+            raise ValueError("压缩备份文件超过100MB限制")
+        return {"ok": True, "file_count": len(files),
+                "total_bytes": written, "output": output_path}
+    except Exception:
+        try:
+            os.remove(output_path)
+        except OSError:
+            pass
+        raise
+
+
+def main():
+    parser = argparse.ArgumentParser(
+        description="只读导出Pydroid中的六合彩引擎数据，生成可由V3.3.3 Android版恢复的ZIP。"
+    )
+    parser.add_argument(
+        "--source",
+        default="/data/user/0/ru.iiec.pydroid3/files",
+        help="Pydroid数据目录（默认使用Pydroid应用私有files目录）",
+    )
+    parser.add_argument(
+        "--output",
+        default="/storage/emulated/0/Download/lottery-v3333-migration.zip",
+        help="迁移ZIP输出路径",
+    )
+    args = parser.parse_args()
+    result = export_pydroid_backup(args.source, args.output)
+    print(json.dumps(result, ensure_ascii=False, indent=2))
+
+
+if __name__ == "__main__":
+    main()
