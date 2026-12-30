@@ -416,7 +416,7 @@ def import_json(payload, filename=""): return _json_call("import_payload", paylo
 
 @_synchronized
 def sync_remote_data():
-    """Fetch official source and merge verified draws; never auto-create a prediction."""
+    """Sync verified draws, settle prior forecasts, and ensure the next forecast exists."""
     _ready()
     result = engine.auto_update_history(_load())
     audit = audit_predictions()
