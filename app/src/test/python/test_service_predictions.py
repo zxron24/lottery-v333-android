@@ -61,6 +61,62 @@ class PredictionServiceTests(unittest.TestCase):
         result = engine.scheduled_draw(rows)
         self.assertEqual(result.date(), datetime.date(2027, 1, 1))
 
+    def test_prediction_service_returns_existing_record_without_overwriting(self):
+        draw = self._draw(2026363, "2026-12-29", 7)
+        engine.save_history([draw])
+        pred = self._prediction(2026364, "2026-12-30", 7)
+        pred["numbers"] = [12, 11, 10, 9, 8, 7, 6, 5, 4, 3, 2, 1]
+        engine.save_predictions([pred])
+
+        result = service.generate_next_prediction()
+        self.assertTrue(result["ok"])
+        self.assertTrue(result["existing"])
+        self.assertFalse(result["generated"])
+        self.assertEqual(result["numbers"], pred["numbers"])
+        self.assertEqual(engine.load_predictions(), [pred])
+
+    def test_prediction_service_generates_and_confirms_persisted_record(self):
+        draw = self._draw(2026363, "2026-12-29", 7)
+        engine.save_history([draw])
+        rec = self._prediction(2026364, "2026-12-30", 7)
+
+        def fake_make(rows):
+            engine.save_predictions([rec])
+            return rec
+
+        with patch.object(engine, "experiment", return_value=(False, None)), \
+             patch.object(engine, "make_auto_prediction", side_effect=fake_make):
+            result = service.generate_next_prediction()
+
+        self.assertTrue(result["ok"])
+        self.assertTrue(result["generated"])
+        self.assertFalse(result["existing"])
+        self.assertEqual(result["issue"], 2026364)
+        self.assertEqual(len(engine.load_predictions()), 1)
+
+    def test_prediction_service_blocks_empty_history(self):
+        result = service.generate_next_prediction()
+        self.assertFalse(result["ok"])
+        self.assertFalse(result["generated"])
+
+    def test_sync_service_has_working_prediction_generation_entrypoint(self):
+        draw = self._draw(2026363, "2026-12-29", 7)
+        engine.save_history([draw])
+        sync_result = {
+            "added": 0, "total": 1, "latest_issue": 2026363,
+            "remote_records": 1, "source_url": "https://example.invalid",
+            "source_hash": "test-hash", "conflicts": [],
+            "history_audit": {"overlap_dates": 1, "number_conflict_count": 0,
+                              "local_only_date_count": 0, "remote_only_date_count": 0},
+        }
+        with patch.object(engine, "auto_update_history", return_value=sync_result), \
+             patch.object(service, "audit_predictions", return_value={"checked": 0}), \
+             patch.object(service, "generate_next_prediction",
+                          return_value={"ok": True, "existing": True, "issue": 2026364}):
+            result = service.sync_remote_data()
+        self.assertTrue(result["ok"])
+        self.assertEqual(result["prediction"]["issue"], 2026364)
+
     def test_audit_recalculates_all_cached_fields_and_is_idempotent(self):
         draw = self._draw(2026364, "2026-12-30", 7)
         engine.save_history([draw])
