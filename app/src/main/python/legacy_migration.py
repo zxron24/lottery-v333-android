@@ -42,6 +42,7 @@ FILE_ALIASES = {
     ),
     "weights_research.json": ("weights_research.json",),
     "weights_candidate.json": ("weights_candidate.json",),
+    "candidate_evaluation_v33.json": ("candidate_evaluation_v33.json",),
     "blind_ledger.jsonl": ("blind_ledger.jsonl",),
     "blind_ledger.jsonl.head": ("blind_ledger.jsonl.head",),
 }
