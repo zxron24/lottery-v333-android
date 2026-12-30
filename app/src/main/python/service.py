@@ -1,9 +1,15 @@
 # -*- coding: utf-8 -*-
 """Android-facing service layer for the V3.3.3 engine."""
+import base64
 import csv
+import hashlib
 import io
 import json
 import os
+import shutil
+import stat
+import tempfile
+import zipfile
 import lottery_v33_3 as engine
 
 _DATA_DIR = None
@@ -223,6 +229,158 @@ def import_payload(payload, filename=""):
         return {"ok": False, "added": 0, "skipped": 0,
                 "message": str(exc) + "；原有历史数据未被覆盖"}
 
+_BACKUP_FORMAT = "lottery-v3333-full-backup"
+_BACKUP_MAX_BYTES = 100 * 1024 * 1024
+
+
+def export_backup_base64():
+    """Export all app-private regular files with a SHA-256 manifest."""
+    _ready()
+    buffer = io.BytesIO()
+    files = []
+    total = 0
+    with zipfile.ZipFile(buffer, "w", compression=zipfile.ZIP_DEFLATED) as archive:
+        for root, dirs, names in os.walk(_DATA_DIR):
+            dirs[:] = [d for d in dirs if not d.startswith(".lottery_restore_")]
+            for name in sorted(names):
+                if name.endswith(".tmp"):
+                    continue
+                path = os.path.join(root, name)
+                if os.path.islink(path) or not os.path.isfile(path):
+                    continue
+                rel = os.path.relpath(path, _DATA_DIR).replace(os.sep, "/")
+                if rel.startswith("../") or rel.startswith("/"):
+                    raise ValueError("备份路径越界")
+                size = os.path.getsize(path)
+                total += size
+                if total > _BACKUP_MAX_BYTES:
+                    raise ValueError("应用数据超过100MB，暂不支持一次性完整备份")
+                with open(path, "rb") as stream:
+                    payload = stream.read()
+                files.append({
+                    "path": rel, "size": len(payload),
+                    "sha256": hashlib.sha256(payload).hexdigest(),
+                })
+                archive.writestr(rel, payload)
+        manifest = {
+            "format": _BACKUP_FORMAT, "version": 1,
+            "file_count": len(files), "total_bytes": total, "files": files,
+        }
+        archive.writestr("manifest.json", json.dumps(
+            manifest, ensure_ascii=False, sort_keys=True
+        ).encode("utf-8"))
+    raw = buffer.getvalue()
+    if len(raw) > _BACKUP_MAX_BYTES:
+        raise ValueError("压缩备份文件超过100MB")
+    return base64.b64encode(raw).decode("ascii")
+
+
+def restore_backup_base64(encoded):
+    """Verify the entire archive before replacing files; roll back on write failure."""
+    _ready()
+    staging = None
+    replaced = []
+    try:
+        encoded = str(encoded or "")
+        if not encoded or len(encoded) > (_BACKUP_MAX_BYTES * 4 // 3 + 16):
+            raise ValueError("备份文件为空或超过100MB限制")
+        raw = base64.b64decode(encoded, validate=True)
+        if len(raw) > _BACKUP_MAX_BYTES:
+            raise ValueError("备份文件超过100MB限制")
+        source = io.BytesIO(raw)
+        if not zipfile.is_zipfile(source):
+            raise ValueError("文件不是有效的ZIP备份")
+        source.seek(0)
+        staging = tempfile.mkdtemp(prefix=".lottery_restore_", dir=_DATA_DIR)
+        stage_files = os.path.join(staging, "new")
+        rollback_dir = os.path.join(staging, "old")
+        os.makedirs(stage_files)
+        os.makedirs(rollback_dir)
+        manifest = None
+        seen = set()
+        extracted_total = 0
+        entries = {}
+        with zipfile.ZipFile(source, "r") as archive:
+            infos = archive.infolist()
+            if len(infos) > 5000:
+                raise ValueError("备份包含过多文件")
+            for info in infos:
+                name = info.filename
+                if name in seen:
+                    raise ValueError("备份包含重复文件路径")
+                seen.add(name)
+                if name == "manifest.json":
+                    if info.is_dir():
+                        raise ValueError("备份清单格式错误")
+                    manifest = json.loads(archive.read(info).decode("utf-8"))
+                    continue
+                if (not name or name.startswith("/") or "\\\\" in name
+                        or any(part in ("", ".", "..") for part in name.split("/"))
+                        or name.startswith(".lottery_restore_")):
+                    raise ValueError("备份包含不安全路径")
+                mode = (info.external_attr >> 16) & 0xFFFF
+                if stat.S_ISLNK(mode) or info.is_dir():
+                    raise ValueError("备份不允许目录链接或特殊文件")
+                extracted_total += info.file_size
+                if extracted_total > _BACKUP_MAX_BYTES:
+                    raise ValueError("备份解压后超过100MB限制")
+                entries[name] = info
+            if not isinstance(manifest, dict) or manifest.get("format") != _BACKUP_FORMAT or manifest.get("version") != 1:
+                raise ValueError("备份版本或格式不受支持")
+            declared = manifest.get("files")
+            if not isinstance(declared, list) or len(declared) != len(entries):
+                raise ValueError("备份清单与文件数量不一致")
+            declared_paths = set()
+            for item in declared:
+                if not isinstance(item, dict):
+                    raise ValueError("备份清单项目格式错误")
+                name = item.get("path")
+                if not isinstance(name, str) or name in declared_paths or name not in entries:
+                    raise ValueError("备份清单路径重复或缺失")
+                declared_paths.add(name)
+                payload = archive.read(entries[name])
+                if len(payload) != item.get("size") or hashlib.sha256(payload).hexdigest() != item.get("sha256"):
+                    raise ValueError("备份校验失败：" + name)
+                target = os.path.join(stage_files, *name.split("/"))
+                os.makedirs(os.path.dirname(target), exist_ok=True)
+                with open(target, "wb") as stream:
+                    stream.write(payload)
+            if declared_paths != set(entries):
+                raise ValueError("备份清单未覆盖全部文件")
+
+        # Only after every entry is verified do we begin replacing app data.
+        for name in sorted(entries):
+            staged_path = os.path.join(stage_files, *name.split("/"))
+            destination = os.path.join(_DATA_DIR, *name.split("/"))
+            if os.path.commonpath([_DATA_DIR, os.path.abspath(destination)]) != _DATA_DIR:
+                raise ValueError("备份目标路径越界")
+            os.makedirs(os.path.dirname(destination), exist_ok=True)
+            existed = os.path.isfile(destination)
+            old_path = os.path.join(rollback_dir, *name.split("/"))
+            if existed:
+                os.makedirs(os.path.dirname(old_path), exist_ok=True)
+                shutil.copy2(destination, old_path)
+            replaced.append((destination, old_path if existed else None))
+            os.replace(staged_path, destination)
+        return {"ok": True, "restored_files": len(entries),
+                "restored_bytes": extracted_total,
+                "message": "完整备份校验通过并恢复成功；未删除备份中不存在的额外文件"}
+    except Exception as exc:
+        for destination, old_path in reversed(replaced):
+            try:
+                if old_path and os.path.isfile(old_path):
+                    os.makedirs(os.path.dirname(destination), exist_ok=True)
+                    shutil.copy2(old_path, destination)
+                elif os.path.isfile(destination):
+                    os.remove(destination)
+            except Exception:
+                pass
+        return {"ok": False, "restored_files": 0, "message": str(exc) + "；已尝试回滚本次写入"}
+    finally:
+        if staging and os.path.isdir(staging):
+            shutil.rmtree(staging, ignore_errors=True)
+
+
 def _json_call(method, *args):
     try:
         return json.dumps(globals()[method](*args), ensure_ascii=False)
@@ -389,3 +547,6 @@ def audit_predictions():
 
 def prediction_json(): return _json_call('generate_next_prediction')
 def audit_predictions_json(): return _json_call('audit_predictions')
+
+def export_backup_json(): return _json_call("export_backup_base64")
+def restore_backup_json(encoded): return _json_call("restore_backup_base64", encoded)
