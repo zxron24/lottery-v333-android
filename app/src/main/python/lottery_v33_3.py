@@ -1541,6 +1541,78 @@ def fetch_remote_draws(url=None, timeout=AUTO_TIMEOUT):
     raise RuntimeError("所有开奖数据源均读取失败：" + "；".join(errors))
 
 
+def audit_remote_history(local_rows, remote_rows):
+    """Read-only full-history comparison by draw date; never changes local records."""
+    def issue_key(row):
+        issue = int(row["issue"])
+        d = parse_date(row.get("date"))
+        if issue >= 1000000:
+            return divmod(issue, 1000)
+        return (d.year if d else None, issue)
+
+    local_by_date = {}
+    remote_by_date = {}
+    for row in local_rows:
+        d = parse_date(row.get("date"))
+        if d:
+            local_by_date.setdefault(d.date().isoformat(), []).append(row)
+    for row in remote_rows:
+        d = parse_date(row.get("date"))
+        if d:
+            remote_by_date.setdefault(d.date().isoformat(), []).append(row)
+
+    overlap_dates = sorted(set(local_by_date) & set(remote_by_date))
+    matched = 0
+    number_conflicts = []
+    issue_mismatches = []
+    duplicate_dates = []
+    for day in overlap_dates:
+        locals_for_day = local_by_date[day]
+        remotes_for_day = remote_by_date[day]
+        if len(locals_for_day) != 1 or len(remotes_for_day) != 1:
+            duplicate_dates.append(day)
+            continue
+        local = locals_for_day[0]
+        remote = remotes_for_day[0]
+        same_numbers = (list(local["main"]) == list(remote["main"])
+                        and int(local["special"]) == int(remote["special"]))
+        if same_numbers:
+            matched += 1
+        else:
+            number_conflicts.append({
+                "date": day, "local_issue": int(local["issue"]),
+                "remote_issue": int(remote["issue"]),
+                "local_main": list(local["main"]), "local_special": int(local["special"]),
+                "remote_main": list(remote["main"]), "remote_special": int(remote["special"])
+            })
+        if issue_key(local) != issue_key(remote):
+            issue_mismatches.append({
+                "date": day, "local_issue": int(local["issue"]),
+                "remote_issue": int(remote["issue"])
+            })
+
+    local_only = sorted(set(local_by_date) - set(remote_by_date))
+    remote_only = sorted(set(remote_by_date) - set(local_by_date))
+    common_start = max(min(local_by_date), min(remote_by_date)) if local_by_date and remote_by_date else None
+    common_end = min(max(local_by_date), max(remote_by_date)) if local_by_date and remote_by_date else None
+    return {
+        "method": "date_keyed_read_only_full_history_comparison",
+        "local_records": len(local_rows), "remote_records": len(remote_rows),
+        "overlap_dates": len(overlap_dates), "matched_records": matched,
+        "number_conflict_count": len(number_conflicts),
+        "number_conflicts": number_conflicts[:50],
+        "issue_mismatch_count": len(issue_mismatches),
+        "issue_mismatches": issue_mismatches[:50],
+        "duplicate_date_count": len(duplicate_dates),
+        "duplicate_dates": duplicate_dates[:50],
+        "local_only_date_count": len(local_only), "local_only_dates": local_only[:50],
+        "remote_only_date_count": len(remote_only), "remote_only_dates": remote_only[:50],
+        "overlap_start": common_start, "overlap_end": common_end,
+        "overlap_consistent": not number_conflicts and not issue_mismatches and not duplicate_dates,
+        "note": "仅表示两个数据集按日期重叠部分的对照结果；单边日期差异可能来自数据源覆盖范围，不直接判定本地缺期或远程错误。"
+    }
+
+
 def merge_remote_history(local_rows, remote_rows):
     """安全增量合并：本地优先，冲突隔离，其余可核验的新期继续导入。
 
@@ -1632,10 +1704,11 @@ def auto_update_history(rows=None, fetcher=None):
         raise RuntimeError("盲测台账状态异常，自动同步停止：" + str(exc))
     fetcher = fetcher or fetch_remote_draws
     remote_rows, source_hash = fetcher()
+    history_audit = audit_remote_history(rows, remote_rows)
     merged, added = merge_remote_history(rows, remote_rows)
     if added:
         save_history(merged)
-    # 冲突单独留档；不改动本地开奖，也不触碰429期盲测台账。
+    # 保存只读历史对照报告；不覆盖本地号码，也不触碰盲测台账。
     conflict_report = {
         "updated_at": datetime.now(CN).isoformat(),
         "count": len(AUTO_CONFLICTS),
@@ -1650,12 +1723,15 @@ def auto_update_history(rows=None, fetcher=None):
         "local_records": len(merged),
         "latest_issue": merged[-1]["issue"] if merged else None,
         "quarantined_conflicts": len(AUTO_CONFLICTS),
+        "history_audit": history_audit,
         "synced_at": datetime.now(CN).isoformat(),
         "attribution": "CaiYouQuan / marksixdata; CC BY 4.0"
     }
     safe_save(AUTO_META_FILE, meta)
     return {"added": added, "total": len(merged), "latest_issue": merged[-1]["issue"] if merged else None,
-            "source_hash": source_hash, "rows": merged, "conflicts": list(AUTO_CONFLICTS)}
+            "source_hash": source_hash, "remote_records": len(remote_rows),
+            "source_url": AUTO_LAST_SOURCE_URL, "history_audit": history_audit,
+            "rows": merged, "conflicts": list(AUTO_CONFLICTS)}
 
 
 def make_auto_prediction(rows):
@@ -1927,6 +2003,34 @@ class Tests(unittest.TestCase):
         self.assertEqual(result["latest_issue"], 2025002)
         self.assertEqual(len(load_history()), 2)
 
+    def test_full_history_audit_matches_short_and_full_issue_alias(self):
+        local = [{"issue": 363, "date": "2026-12-29 21:30:00",
+                  "main": [37,40,46,25,1,9], "special": 7}]
+        remote = [{"issue": 2026363, "date": "2026-12-29 21:30:00",
+                   "main": [37,40,46,25,1,9], "special": 7}]
+        report = audit_remote_history(local, remote)
+        self.assertEqual(report["matched_records"], 1)
+        self.assertEqual(report["number_conflict_count"], 0)
+        self.assertEqual(report["issue_mismatch_count"], 0)
+        self.assertTrue(report["overlap_consistent"])
+
+    def test_full_history_audit_reports_historical_differences_without_mutation(self):
+        local = [
+            {"issue": 2025001, "date": "2025-01-01", "main": [1,2,3,4,5,6], "special": 7},
+            {"issue": 2025003, "date": "2025-01-03", "main": [8,9,10,11,12,13], "special": 14},
+        ]
+        remote = [
+            {"issue": 2025001, "date": "2025-01-01", "main": [1,2,3,4,5,6], "special": 7},
+            {"issue": 2025002, "date": "2025-01-02", "main": [15,16,17,18,19,20], "special": 21},
+            {"issue": 2025003, "date": "2025-01-03", "main": [8,9,10,11,12,13], "special": 22},
+        ]
+        before = history_hash(local)
+        report = audit_remote_history(local, remote)
+        self.assertEqual(report["matched_records"], 1)
+        self.assertEqual(report["remote_only_date_count"], 1)
+        self.assertEqual(report["number_conflict_count"], 1)
+        self.assertEqual(history_hash(local), before)
+
     def test_auto_conflict_quarantined_without_local_change(self):
         local = [dict(self.rows[0])]
         remote = [dict(self.rows[0], special=49 if self.rows[0]["special"] != 49 else 48)]
@@ -2057,4 +2161,8 @@ def main():
 
 set_dir(os.path.dirname(os.path.abspath(__file__)))
 if __name__ == "__main__":
-    main()
+    if os.environ.get("LOTTERY_RUN_TESTS") == "1":
+        unittest.TextTestRunner(verbosity=2).run(
+            unittest.defaultTestLoader.loadTestsFromTestCase(Tests))
+    else:
+        main()
