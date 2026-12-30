@@ -15,9 +15,15 @@ jobs:
         with:
           distribution: temurin
           java-version: '17'
+      - name: Set up Python for Chaquopy build
+        uses: actions/setup-python@v5
+        with:
+          python-version: '3.10'
       - uses: gradle/actions/setup-gradle@v4
         with:
           gradle-version: '8.9'
+      - name: Verify build Python
+        run: python --version
       - name: Build debug APK
         run: gradle --no-daemon --stacktrace assembleDebug
       - uses: actions/upload-artifact@v4
