@@ -83,11 +83,11 @@ def validate_data():
                                if n not in seqs)
         date_errors = engine.check_dates(rows)
         errors = date_errors + format_errors
-        return {"ok": not errors, "records": len(rows),
+        return {"ok": not errors and not missing, "records": len(rows),
                 "missing_issues": missing[:100], "missing_issue_count": len(missing),
                 "date_errors": errors[:100], "date_error_count": len(errors),
                 "checked_rule": "按年份拆分YYYYNNN期号，只检查该年已有记录范围内的中间缺号；不把跨年数字差当作缺期",
-                "message": ("数据检查完成：未发现日期/期号格式错误" if not errors else "发现日期或期号异常，请核对原始开奖来源")}
+                "message": ("数据检查通过：未发现日期/期号异常或中间缺号" if not errors and not missing else ("发现中间缺号，请对照官方历史开奖核实" if missing and not errors else "发现日期或期号异常，请核对原始开奖来源"))}
     except Exception as exc:
         return {"ok": False, "records": 0, "missing_issues": [],
                 "missing_issue_count": 0, "date_errors": [str(exc)],
