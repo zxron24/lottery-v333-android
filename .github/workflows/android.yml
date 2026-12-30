@@ -26,6 +26,7 @@ jobs:
         run: |
           python --version
           python -m py_compile app/src/main/python/service.py app/src/main/python/lottery_v33_3.py
+          LOTTERY_RUN_TESTS=1 python app/src/main/python/lottery_v33_3.py
       - name: Build debug APK
         run: gradle --no-daemon --stacktrace assembleDebug
       - uses: actions/upload-artifact@v4
