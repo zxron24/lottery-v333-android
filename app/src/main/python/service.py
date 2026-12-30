@@ -240,10 +240,13 @@ def sync_remote_data():
     """Fetch official source and merge verified draws; never auto-create a prediction."""
     _ready()
     result = engine.auto_update_history(_load())
+    audit = audit_predictions()
+    prediction = generate_next_prediction() if result["added"] > 0 else None
     return {"ok": True, "added": result["added"], "total": result["total"],
             "latest_issue": result["latest_issue"],
             "conflicts": len(result.get("conflicts", [])),
-            "message": "联网同步完成：新增%s期，冲突隔离%s条" %
+            "audit": audit, "prediction": prediction,
+            "message": "联网同步完成：新增%s期，冲突隔离%s条；已自动核对历史预测" %
                        (result["added"], len(result.get("conflicts", [])))}
 
 def get_model_status():
@@ -279,3 +282,74 @@ def get_learning_status():
 def sync_json(): return _json_call("sync_remote_data")
 def model_status_json(): return _json_call("get_model_status")
 def learning_status_json(): return _json_call("get_learning_status")
+
+
+def audit_predictions():
+    """Settle saved forecasts against verified draws, without trusting cached hit flags."""
+    _ready()
+    rows = _load()
+    by_issue = {int(row['issue']): row for row in rows}
+    predictions = engine.load_predictions()
+    changed, results = 0, []
+    for pred in predictions:
+        issue = engine.pred_issue(pred)
+        if issue is None or issue not in by_issue:
+            continue
+        actual = by_issue[issue]
+        numbers = pred.get('numbers', pred.get('12码', []))
+        zodiacs = pred.get('zodiacs', pred.get('6特肖', []))
+        if not isinstance(numbers, list) or not numbers:
+            continue
+        hits = sorted(set(int(n) for n in numbers) & {int(actual['special'])})
+        actual_zodiac = engine.zodiac_for_number(int(actual['special']), actual.get('date'))
+        zodiac_hit = actual_zodiac in zodiacs if isinstance(zodiacs, list) else False
+        audit = {'checked': True, 'actual_special': int(actual['special']),
+                 'number_hit': bool(hits), 'hit_numbers': hits,
+                 'actual_zodiac': actual_zodiac, 'zodiac_hit': bool(zodiac_hit)}
+        if pred.get('audit') != audit:
+            pred['audit'] = audit
+            pred['checked'] = True
+            pred['actual_special'] = int(actual['special'])
+            pred['hit'] = bool(hits)
+            changed += 1
+        results.append({'issue': issue, 'actual_special': int(actual['special']),
+                        'hit_numbers': hits, 'number_hit': bool(hits),
+                        'predicted_zodiacs': zodiacs, 'actual_zodiac': actual_zodiac,
+                        'zodiac_hit': bool(zodiac_hit)})
+    if changed:
+        engine.save_predictions(predictions)
+    total = len(results)
+    nh = sum(1 for x in results if x['number_hit'])
+    zh = sum(1 for x in results if x['zodiac_hit'])
+    return {'ok': True, 'checked': total, 'updated': changed,
+            'number_hit_count': nh, 'number_hit_rate': round(nh / total * 100, 2) if total else None,
+            'zodiac_hit_count': zh, 'zodiac_hit_rate': round(zh / total * 100, 2) if total else None,
+            'latest': results[-10:],
+            'message': '已按真实开奖核对历史预测' if total else '尚无可核对的已开奖预测'}
+
+def generate_next_prediction():
+    """Create the next forecast once; protect existing predictions and blind-test records."""
+    _ready()
+    rows = _load()
+    if not rows:
+        return {'ok': False, 'message': '没有历史开奖数据，不能生成预测'}
+    try:
+        active, _ = engine.experiment()
+    except Exception as exc:
+        return {'ok': False, 'message': '盲测台账检查异常，已停止生成预测：' + str(exc)}
+    if active:
+        return {'ok': False, 'message': '检测到进行中的盲测；为保护盲测记录，普通预测暂不自动生成'}
+    import contextlib, io
+    buffer = io.StringIO()
+    with contextlib.redirect_stdout(buffer):
+        rec = engine.make_auto_prediction(rows)
+    if not rec:
+        return {'ok': True, 'generated': False,
+                'message': '当前不在下一期开奖预测窗口，未生成过期预测'}
+    return {'ok': True, 'generated': True, 'issue': engine.pred_issue(rec),
+            'date': rec.get('date'), 'numbers': rec.get('numbers', []),
+            'zodiacs': rec.get('zodiacs', []), 'model': rec.get('model'),
+            'message': '已生成并保存下一期六肖十二码；已有预测不会被覆盖'}
+
+def prediction_json(): return _json_call('generate_next_prediction')
+def audit_predictions_json(): return _json_call('audit_predictions')
