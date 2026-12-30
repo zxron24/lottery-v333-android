@@ -241,7 +241,7 @@ def sync_remote_data():
     _ready()
     result = engine.auto_update_history(_load())
     audit = audit_predictions()
-    prediction = generate_next_prediction() if result["added"] > 0 else None
+    prediction = generate_next_prediction()
     return {"ok": True, "added": result["added"], "total": result["total"],
             "latest_issue": result["latest_issue"],
             "conflicts": len(result.get("conflicts", [])),
