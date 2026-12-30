@@ -24,7 +24,7 @@ FILE_ALIASES = {
     "system_config_v33.json": (
         "system_config_v33.json", "system_config_v32.json",
     ),
-    "weights_official.json": ("weights_official.json",),
+    "weights_official.json": ("weights_official.json", "model_weights_v32.json"),
     "model_audit_report_v33.json": (
         "model_audit_report_v33.json", "model_audit_report_v32.json",
     ),
