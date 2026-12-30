@@ -1998,3 +1998,63 @@ class Tests(unittest.TestCase):
         self.assertEqual(result["added"], 1)
         self.assertEqual(len(result["rows"]), len(self.rows) + 1)
         self.assertEqual(open(LEDGER, "rb").read(), ledger_before)
+        self.assertEqual(open(LEDGER + ".head", "rb").read(), head_before)
+        exp, _ = experiment()
+        self.assertIsNotNone(exp)
+
+
+def main():
+    set_dir(os.path.dirname(os.path.abspath(__file__)))
+    startup_auto_update()
+    menu = ("\n%s\n1导入开奖 2数据检查 3最近记录 4统计分析 5普通预测 6只读回测\n"
+            "7研究学习 8评估候选 9批准权重 10开始盲测 11盲测预测 12盲测报告\n"
+            "13导出记录 14旧权重审计 15单元测试 16更正特码 17联网更新/自动预测 0退出\n选择：" % APP_TITLE)
+    while True:
+        c = input(menu).strip()
+        try:
+            if c == "0": return
+            if c == "17":
+                rows = startup_auto_update()
+                continue
+            if c == "15":
+                unittest.TextTestRunner(verbosity=2).run(unittest.defaultTestLoader.loadTestsFromTestCase(Tests)); continue
+            rows = load_history()
+            if c == "1": batch_import(rows)
+            elif c == "2": print(check_dates(rows) or "日期检查通过")
+            elif c == "3": show_recent(rows)
+            elif c == "4": stats_menu(rows)
+            elif c == "5": make_prediction(rows)
+            elif c == "6":
+                report = run_backtest_diagnostic(rows)
+                print_backtest_diagnostic(report)
+                stamp = datetime.now().strftime("%Y%m%d_%H%M%S")
+                report_path = os.path.join(BASE_DIR, "backtest_diagnostic_v33_3_" + stamp + ".json")
+                with open(report_path, "w", encoding="utf-8") as f:
+                    json.dump(report, f, ensure_ascii=False, indent=2)
+                print("\n诊断报告已另存：", os.path.basename(report_path))
+                print("历史开奖、权重、预测记录及旧盲测台账均未修改。")
+            elif c == "7": print(run_research_learning(rows, planned=int(input("事先登记评估期数："))))
+            elif c == "8": print(evaluate_candidate_weights(rows))
+            elif c == "9": print(apply_approved_weights(input("输入“批准”："), input("原因："), rows))
+            elif c == "10": print(start_experiment(rows, input("冻结429期，输入“开始盲测”：")))
+            elif c == "11":
+                print("12码/哈希：", run_blind_test(rows, to_int_issue(input("期号："))))
+            elif c == "12":
+                h = input("输入最后一次预测保存到第三方的最新哈希（必填）：").strip()
+                print(blind_report(h, rows))
+            elif c == "13":
+                es = ledger_read(); d = input("导出到目录：").strip()
+                shutil.copy2(LEDGER, os.path.join(d, "blind_export.jsonl"))
+                print("末端哈希（请发给他人或存到手机外）：", es[-1]["hash"])
+            elif c == "14": print(audit_old_weights())
+            elif c == "16":
+                issue = to_int_issue(input("更正期号："))
+                special = int(input("正确特码："))
+                reason = input("更正原因：").strip()
+                print("更正哈希：", correct_draw(rows, issue, special, reason))
+        except Exception as exc:
+            print("错误：", exc)
+
+set_dir(os.path.dirname(os.path.abspath(__file__)))
+if __name__ == "__main__":
+    main()
