@@ -134,6 +134,30 @@ class BackupRestoreTests(unittest.TestCase):
                 self.assertTrue(restored["ok"], restored)
                 self.assertEqual(engine.load_weights(), raw_weights)
 
+    def test_pydroid_migration_rejects_invalid_history_before_creating_archive(self):
+        with tempfile.TemporaryDirectory() as source_dir, tempfile.TemporaryDirectory() as output_dir:
+            invalid = [self._row()]
+            invalid[0]["main"] = [1, 2, 3, 4, 5]
+            source_path = os.path.join(source_dir, "lottery_history_v32.json")
+            with open(source_path, "w", encoding="utf-8") as stream:
+                json.dump(invalid, stream)
+            archive_path = os.path.join(output_dir, "invalid-history.zip")
+            with self.assertRaisesRegex(ValueError, "号码格式错误"):
+                legacy_migration.export_pydroid_backup(source_dir, archive_path)
+            self.assertTrue(os.path.isfile(source_path))
+            self.assertFalse(os.path.exists(archive_path))
+
+    def test_pydroid_migration_rejects_malformed_json_before_creating_archive(self):
+        with tempfile.TemporaryDirectory() as source_dir, tempfile.TemporaryDirectory() as output_dir:
+            source_path = os.path.join(source_dir, "lottery_history_v32.json")
+            with open(source_path, "w", encoding="utf-8") as stream:
+                stream.write("{invalid json")
+            archive_path = os.path.join(output_dir, "malformed-history.zip")
+            with self.assertRaisesRegex(ValueError, "JSON无法解析"):
+                legacy_migration.export_pydroid_backup(source_dir, archive_path)
+            self.assertTrue(os.path.isfile(source_path))
+            self.assertFalse(os.path.exists(archive_path))
+
     def test_pydroid_migration_requires_history_and_never_overwrites_source(self):
         with tempfile.TemporaryDirectory() as source_dir:
             output_path = os.path.join(self.temp.name, "migration.zip")
