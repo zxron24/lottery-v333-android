@@ -79,4 +79,4 @@ jobs:
             adb logcat -b crash -d -v threadtime
             echo "===== APP / PYTHON LOGCAT ====="
             adb logcat -d -v threadtime | grep -E "com.zxron24.lottery|Chaquopy|Python|FATAL EXCEPTION|AndroidRuntime|UnsatisfiedLinkError|ModuleNotFoundError|ImportError" | tail -n 500 || true
-            adb logcat -d -v brief | grep -E "FATAL EXCEPTION|UnsatisfiedLinkError|ModuleNotFoundError|ImportError" && exit 1 || true
+            ! adb logcat -d -v brief | grep -E "FATAL EXCEPTION|UnsatisfiedLinkError|ModuleNotFoundError|ImportError"
