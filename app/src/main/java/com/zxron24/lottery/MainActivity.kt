@@ -5,7 +5,6 @@ import android.app.AlertDialog
 import android.content.Intent
 import android.net.Uri
 import android.os.Bundle
-import android.util.Base64
 import android.graphics.Typeface
 import android.provider.OpenableColumns
 import android.view.Gravity
@@ -150,15 +149,44 @@ class MainActivity : Activity() {
     private fun saveBackupToUri(uri: Uri) {
         output.text = "正在生成完整数据备份，请稍候……"
         Thread {
+            var temp: File? = null
             val message = try {
-                val encoded = service?.callAttr("export_backup_base64")?.toString()
+                temp = File.createTempFile("lottery-export-", ".zip", cacheDir)
+                val raw = service?.callAttr("export_backup_file_json", temp.absolutePath)?.toString()
                     ?: throw IllegalStateException("备份服务未启动")
-                val bytes = Base64.decode(encoded, Base64.DEFAULT)
-                contentResolver.openOutputStream(uri)?.use { it.write(bytes) }
+                val result = org.json.JSONObject(raw)
+                if (!result.optBoolean("ok")) {
+                    throw IllegalStateException(result.optString("message", "备份生成失败"))
+                }
+                val expectedSize = temp.length()
+                if (expectedSize <= 0L || expectedSize > 100L * 1024 * 1024) {
+                    throw IllegalStateException("备份文件大小异常或超过100MB限制")
+                }
+                var copied = 0L
+                val destination = contentResolver.openOutputStream(uri)
                     ?: throw IllegalStateException("无法写入所选备份位置")
-                "完整备份导出成功：${bytes.size} 字节。请妥善保存备份文件。"
+                temp.inputStream().use { source ->
+                    destination.use { target ->
+                        val buffer = ByteArray(64 * 1024)
+                        while (true) {
+                            val count = source.read(buffer)
+                            if (count < 0) break
+                            copied += count
+                            if (copied > 100L * 1024 * 1024) {
+                                throw IllegalStateException("备份文件超过100MB限制")
+                            }
+                            target.write(buffer, 0, count)
+                        }
+                    }
+                }
+                if (copied != expectedSize) {
+                    throw IllegalStateException("备份写入不完整，请重新导出")
+                }
+                "完整备份导出成功：${copied} 字节，${result.optInt("file_count")} 个文件。请妥善保存备份文件。"
             } catch (e: Exception) {
                 "备份导出失败：${e}"
+            } finally {
+                temp?.delete()
             }
             runOnUiThread { output.text = message }
         }.start()
