@@ -21,6 +21,7 @@ class MainActivity : Activity() {
     private var service: com.chaquo.python.PyObject? = null
     private val pickFileRequest = 3107
     private val createBackupRequest = 3108
+    private val restoreBackupRequest = 3109
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
@@ -130,6 +131,7 @@ class MainActivity : Activity() {
         when (requestCode) {
             pickFileRequest -> importSelectedFile(uri)
             createBackupRequest -> saveBackupToUri(uri)
+            restoreBackupRequest -> restoreBackupFile(uri)
         }
     }
 
@@ -164,7 +166,7 @@ class MainActivity : Activity() {
             addCategory(Intent.CATEGORY_OPENABLE)
             type = "application/zip"
         }
-        startActivityForResult(intent, pickFileRequest)
+        startActivityForResult(intent, restoreBackupRequest)
     }
 
     private fun restoreBackupFile(uri: Uri) {
