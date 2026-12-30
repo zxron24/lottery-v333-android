@@ -10,6 +10,7 @@ import zipfile
 
 import lottery_v33_3 as engine
 import service
+import legacy_migration
 
 
 class BackupRestoreTests(unittest.TestCase):
@@ -48,6 +49,63 @@ class BackupRestoreTests(unittest.TestCase):
         self.assertEqual(len(engine.load_predictions()), 1)
         with open(engine.WEIGHTS_FILE, "r", encoding="utf-8") as stream:
             self.assertEqual(json.load(stream), {"official": "keep"})
+
+    def test_pydroid_legacy_migration_archive_restores_user_data(self):
+        with tempfile.TemporaryDirectory() as source_dir:
+            history = json.dumps([self._row()], ensure_ascii=False).encode("utf-8")
+            predictions = json.dumps([{
+                "issue": 2026002, "numbers": list(range(1, 13)),
+                "zodiacs": ["鼠", "牛", "虎", "兔", "龙", "蛇"],
+            }], ensure_ascii=False).encode("utf-8")
+            with open(os.path.join(source_dir, "lottery_history_v32.json"), "wb") as f:
+                f.write(history)
+            with open(os.path.join(source_dir, "prediction_records_v32.json"), "wb") as f:
+                f.write(predictions)
+            with open(os.path.join(source_dir, "weights_official.json"), "w", encoding="utf-8") as f:
+                json.dump({"weights": {"bayes": 0.25}}, f)
+            with open(os.path.join(source_dir, "blind_ledger.jsonl"), "w", encoding="utf-8") as f:
+                f.write('{"issue":2026001}\\n')
+            with open(os.path.join(source_dir, "blind_ledger.jsonl.head"), "w", encoding="utf-8") as f:
+                f.write("ledger-head")
+            os.makedirs(os.path.join(source_dir, "lottery_backup_v32"))
+            with open(os.path.join(source_dir, "lottery_backup_v32", "snapshot.json"), "w") as f:
+                f.write('{"snapshot":true}')
+            with open(os.path.join(source_dir, "unrelated-private.txt"), "w") as f:
+                f.write("must not be exported")
+
+            archive_path = os.path.join(self.temp.name, "pydroid-migration.zip")
+            exported = legacy_migration.export_pydroid_backup(source_dir, archive_path)
+            self.assertTrue(exported["ok"])
+            self.assertGreaterEqual(exported["file_count"], 6)
+            with zipfile.ZipFile(archive_path, "r") as archive:
+                names = set(archive.namelist())
+            self.assertIn("lottery_history_v33.json", names)
+            self.assertIn("prediction_records_v33.json", names)
+            self.assertIn("blind_ledger.jsonl", names)
+            self.assertIn("lottery_backup_v32/snapshot.json", names)
+            self.assertNotIn("unrelated-private.txt", names)
+
+            restored = service.restore_backup_file(archive_path)
+            self.assertTrue(restored["ok"], restored)
+            self.assertEqual([row["issue"] for row in engine.load_history()], [2026001])
+            self.assertEqual(len(engine.load_predictions()), 1)
+            with open(engine.LEDGER, encoding="utf-8") as f:
+                self.assertIn('"issue":2026001', f.read())
+            self.assertEqual(open(os.path.join(source_dir, "lottery_history_v32.json"), "rb").read(), history)
+
+    def test_pydroid_migration_requires_history_and_never_overwrites_source(self):
+        with tempfile.TemporaryDirectory() as source_dir:
+            output_path = os.path.join(self.temp.name, "migration.zip")
+            with self.assertRaisesRegex(ValueError, "未找到历史开奖文件"):
+                legacy_migration.export_pydroid_backup(source_dir, output_path)
+            self.assertFalse(os.path.exists(output_path))
+            with open(os.path.join(source_dir, "lottery_history_v33.json"), "w") as f:
+                f.write("[]")
+            with self.assertRaisesRegex(ValueError, "不能写入源数据目录"):
+                legacy_migration.export_pydroid_backup(
+                    source_dir, os.path.join(source_dir, "inside.zip")
+                )
+            self.assertTrue(os.path.isfile(os.path.join(source_dir, "lottery_history_v33.json")))
 
     def test_streamed_file_export_round_trip(self):
         engine.save_history([self._row()])
