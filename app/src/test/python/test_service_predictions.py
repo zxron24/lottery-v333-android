@@ -69,6 +69,7 @@ class PredictionServiceTests(unittest.TestCase):
 
         result = service.audit_predictions()
         self.assertEqual(result["checked"], 1)
+        self.assertEqual(result["updated"], 1)
         self.assertEqual(result["number_hit_count"], 1)
         self.assertEqual(result["zodiac_hit_count"], 1)
         self.assertEqual(result["latest"][0]["issue"], 2026364)
