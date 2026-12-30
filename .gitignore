@@ -6,3 +6,13 @@ local.properties
 .DS_Store
 *.jks
 *.keystore
+*.apk
+
+# Local lottery data, model state, reports, and backups
+lottery_history*.json
+prediction_records*.json
+system_config*.json
+model_weights*.json
+model_audit_report*.json
+lottery_backup*/
+*.log
