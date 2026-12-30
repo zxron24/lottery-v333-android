@@ -41,6 +41,15 @@ jobs:
           retention-days: 7
       - name: Build x86_64 emulator APK
         run: gradle --no-daemon --stacktrace -PciEmulator=true assembleDebug
+      - name: Enable KVM access for Android emulator
+        run: |
+          if [ ! -e /dev/kvm ]; then
+            echo "KVM device is unavailable on this runner."
+            exit 1
+          fi
+          sudo chmod 666 /dev/kvm
+          test -r /dev/kvm && test -w /dev/kvm
+          ls -l /dev/kvm
       - name: Launch app in Android emulator
         uses: reactivecircus/android-emulator-runner@v2
         env:
