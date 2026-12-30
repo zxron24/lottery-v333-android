@@ -187,12 +187,29 @@ def pred_issue(p):
         return None
 
 
+def next_issue_id(rows):
+    """Return the next YYYYNNN issue, resetting to 001 on the next calendar year."""
+    if not rows:
+        raise ValueError("没有历史开奖记录，无法计算下一期号")
+    latest = max(rows, key=lambda r: int(r["issue"]))
+    issue = int(latest["issue"])
+    last_date = parse_date(latest.get("date"))
+    if issue >= 1000000:
+        issue_year = issue // 1000
+        if last_date and last_date.year != issue_year:
+            raise ValueError("最新记录的期号年份与开奖日期年份不一致，停止生成预测")
+        if last_date and (last_date + timedelta(days=1)).year > issue_year:
+            return (issue_year + 1) * 1000 + 1
+    return issue + 1
+
+
 def next_draw_date(rows, next_issue):
-    dated = [(r["issue"], parse_date(r.get("date"))) for r in rows]
-    dated = [(i, d) for i, d in dated if d]
-    if dated:
-        last_i, last_d = max(dated, key=lambda x: x[0])
-        return last_d + timedelta(days=next_issue - last_i)
+    if not rows:
+        return datetime.now().replace(hour=21, minute=30, second=0, microsecond=0)
+    latest = max(rows, key=lambda r: int(r["issue"]))
+    last_date = parse_date(latest.get("date"))
+    if last_date:
+        return last_date + timedelta(days=1)
     return datetime.now().replace(hour=21, minute=30, second=0, microsecond=0)
 
 
@@ -672,8 +689,7 @@ def make_prediction(rows, save=True):
     if not rows:
         print("暂无历史数据，请先导入历史开奖。")
         return None
-    latest = max(r["issue"] for r in rows)
-    target = latest + 1
+    target = next_issue_id(rows)
     draw_date = next_draw_date(rows, target)
     print("\n正在运行V3.2统一预测引擎，请稍候……")
     parts, ml_detail, ml_msg = v31_component_scores(rows)
