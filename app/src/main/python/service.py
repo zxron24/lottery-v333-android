@@ -294,11 +294,39 @@ def export_backup_base64():
     return base64.b64encode(raw).decode("ascii")
 
 
-@_synchronized
 def restore_backup_base64(encoded):
+    """Restore a verified backup supplied as base64 (legacy/API compatibility)."""
+    try:
+        encoded = str(encoded or "")
+        if not encoded or len(encoded) > (_BACKUP_MAX_BYTES * 4 // 3 + 16):
+            raise ValueError("备份文件为空或超过100MB限制")
+        raw = base64.b64decode(encoded, validate=True)
+        if len(raw) > _BACKUP_MAX_BYTES:
+            raise ValueError("备份文件超过100MB限制")
+        return _restore_backup_source(io.BytesIO(raw))
+    except Exception as exc:
+        return {"ok": False, "restored_files": 0, "message": str(exc)}
+
+
+def restore_backup_file(path):
+    """Restore directly from a bounded private temporary ZIP file."""
+    try:
+        path = os.path.abspath(str(path or ""))
+        if not path or not os.path.isfile(path):
+            raise ValueError("备份临时文件不存在")
+        if os.path.getsize(path) > _BACKUP_MAX_BYTES:
+            raise ValueError("备份文件超过100MB限制")
+        with open(path, "rb") as source:
+            return _restore_backup_source(source)
+    except Exception as exc:
+        return {"ok": False, "restored_files": 0, "message": str(exc)}
+
+
+@_synchronized
+def _restore_backup_source(source):
     """Verify the entire archive before replacing files; roll back on write failure."""
     _ready()
-    staging = None
+staging = None
     replaced = []
     try:
         encoded = str(encoded or "")
@@ -466,6 +494,7 @@ def recent_json(limit=30): return _json_call("get_recent_records", limit)
 def validation_json(): return _json_call("validate_data")
 def statistics_json(): return _json_call("get_statistics")
 def import_json(payload, filename=""): return _json_call("import_payload", payload, filename)
+def restore_backup_file_json(path): return _json_call("restore_backup_file", path)
 
 
 @_synchronized
