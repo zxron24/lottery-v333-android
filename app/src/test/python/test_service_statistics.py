@@ -61,10 +61,10 @@ class StatisticsServiceTests(unittest.TestCase):
 
     def test_current_omission_is_counted_backwards_from_latest_special(self):
         rows = self._rows(4)
-        rows[0]["special"] = 1
-        rows[1]["special"] = 2
-        rows[2]["special"] = 1
-        rows[3]["special"] = 3
+        specials = [1, 2, 1, 3]
+        for row, special in zip(rows, specials):
+            row["special"] = special
+            row["main"] = [n for n in range(4, 50) if n != special][:6]
         engine.save_history(rows)
 
         result = service.get_statistics()
