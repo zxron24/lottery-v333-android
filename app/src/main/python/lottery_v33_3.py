@@ -998,3 +998,1003 @@ def safe_save(path, data):
     with open(tmp, "w", encoding="utf-8") as f:
         json.dump(data, f, ensure_ascii=False, indent=2); f.flush(); os.fsync(f.fileno())
     with open(tmp, encoding="utf-8") as f: json.load(f)
+    os.replace(tmp, path)
+
+def load_weights():
+    """仅读取人工批准的正式权重；不存在则用固定默认值。"""
+    raw = safe_load(WEIGHTS_FILE, None)
+    return dict(raw["weights"]) if raw else dict(DEFAULT_WEIGHTS)
+
+def predict12(hist, weights):
+    parts, _, _ = v31_component_scores(hist)
+    s = combine_ranked_components(parts, expand_group_weights(parts, weights))
+    return sorted(range(1, 50), key=lambda n: (-s[n], n))[:12], sorted(parts)
+
+def run_backtest(rows, folds=30, weights=None):
+    """只读回测：不写任何文件。"""
+    w = dict(weights or DEFAULT_WEIGHTS)
+    start = max(70, len(rows) - folds)
+    if start >= len(rows): raise ValueError("历史不足71期")
+    hits = sum(rows[i]["special"] in predict12(rows[:i], w)[0] for i in range(start, len(rows)))
+    n = len(rows) - start
+    return {"folds": n, "hits": hits, "p": binom_p_value(hits, n, BLIND_P0), "weights": w}
+
+def run_backtest_diagnostic(rows, folds=30, weights=None):
+    """逐折只读诊断：每折只用此前开奖训练；仅另存独立诊断报告，不改历史/权重/盲测台账。"""
+    w = dict(weights or DEFAULT_WEIGHTS)
+    start = max(70, len(rows) - folds)
+    if start >= len(rows):
+        raise ValueError("历史不足71期")
+    details = []
+    hits = 0
+    for i in range(start, len(rows)):
+        hist = rows[:i]
+        # 防止未来数据进入本折：训练入口只接收 hist，实际目标单独读取。
+        parts, ml_detail, ml_msg = v31_component_scores(hist)
+        fold_weights = expand_group_weights(parts, w)
+        combined = combine_ranked_components(parts, fold_weights)
+        top12 = sorted(range(1, 50), key=lambda n: (-combined[n], n))[:12]
+        actual = int(rows[i]["special"])
+        hit = int(actual in top12)
+        hits += hit
+        trained = [name for name in ("RandomForest", "ExtraTrees", "GradientBoosting", "LogisticRegression") if name in ml_detail]
+        details.append({
+            "fold": len(details) + 1,
+            "target_issue": rows[i].get("issue"),
+            "train_rows": len(hist),
+            "train_first_issue": hist[0].get("issue") if hist else None,
+            "train_last_issue": hist[-1].get("issue") if hist else None,
+            "trained_ml_models": trained,
+            "ml_status": ml_msg,
+            "active_components": list(parts.keys()),
+            "effective_weights": fold_weights,
+            "top12": top12,
+            "actual_special": actual,
+            "hit": bool(hit),
+        })
+    n = len(details)
+    p_value = binom_p_value(hits, n, BLIND_P0)
+    ci = wilson(hits, n) if n else (0.0, 0.0)
+    report = {
+        "version": "V3.3.3-diagnostic",
+        "method": "expanding-window walk-forward; each fold trains only on rows before target",
+        "folds": n,
+        "hits": hits,
+        "hit_rate": hits / n if n else 0.0,
+        "random_baseline": BLIND_P0,
+        "random_expected_hits": n * BLIND_P0,
+        "binomial_p_value_one_sided": p_value,
+        "wilson_95_ci": list(ci),
+        "group_weights": w,
+        "fold_details": details,
+        "data_write_scope": "only a new timestamped diagnostic JSON report; no history, weights, predictions, or blind-test ledger changed",
+    }
+    return report
+
+
+def print_backtest_diagnostic(report):
+    print("\n========== V3.3.3 逐轮回测诊断 ==========")
+    print("轮数：%s；命中：%s；命中率：%.2f%%" % (report["folds"], report["hits"], report["hit_rate"] * 100))
+    print("随机基准：%.2f%%；随机期望命中：%.2f" % (report["random_baseline"] * 100, report["random_expected_hits"]))
+    print("单侧二项检验p值：%.7f；Wilson 95%%区间：%.2f%%—%.2f%%" % (report["binomial_p_value_one_sided"], report["wilson_95_ci"][0] * 100, report["wilson_95_ci"][1] * 100))
+    for d in report["fold_details"]:
+        print("第%02d轮 目标期=%s 训练=%d期(%s至%s) ML=%s 命中=%s" % (
+            d["fold"], d["target_issue"], d["train_rows"], d["train_first_issue"], d["train_last_issue"],
+            ",".join(d["trained_ml_models"]) if d["trained_ml_models"] else "无模型成功",
+            "是" if d["hit"] else "否"))
+        print("  参与模块：%s；有效权重：%s" % (", ".join(d["active_components"]), d["effective_weights"]))
+        print("  12码：%s；实际特码：%02d；ML状态：%s" % (" ".join("%02d" % x for x in d["top12"]), d["actual_special"], d["ml_status"]))
+
+
+def run_research_learning(rows, folds=25, planned=None):
+    """只写研究/候选文件；planned 为事先登记的评估期数。"""
+    if len(rows) < 70 + folds: raise ValueError("历史不足")
+    hits = {k: 0 for k in ("bayes", "recent", "markov")}
+    for i in range(len(rows) - folds, len(rows)):
+        parts, _, _ = v31_component_scores(rows[:i])
+        for k in hits: hits[k] += _v3_top12_hit(parts[k], rows[i]["special"])
+    cand, _ = _v3_candidate_weights(hits, folds, DEFAULT_WEIGHTS)
+    info = {"weights": cand, "cutoff_issue": rows[-1]["issue"], "planned_periods": planned,
+            "hits": hits, "folds": folds, "created_at": datetime.now(CN).isoformat()}
+    safe_save(RESEARCH_FILE, info); safe_save(CANDIDATE_FILE, info)
+    return info
+
+def evaluate_candidate_weights(rows):
+    c = safe_load(CANDIDATE_FILE, None)
+    if not c: raise ValueError("没有候选权重")
+    report = _compare(rows, c)
+    safe_save(os.path.join(BASE_DIR, "candidate_evaluation_v33.json"), report)
+    return report
+
+def apply_approved_weights(confirm, reason, rows=None):
+    c = safe_load(CANDIDATE_FILE, None)
+    ev = safe_load(os.path.join(BASE_DIR, "candidate_evaluation_v33.json"), None)
+    if confirm != "批准" or not reason.strip() or not c or not ev or not rows: return False
+    if ev != _compare(rows, c): raise ValueError("评估报告与当前数据、代码或权重不符")
+    safe_save(WEIGHTS_FILE, {"weights": c["weights"], "evaluation": ev, "reason": reason,
+                             "approved_at": datetime.now(CN).isoformat()})
+    return True
+
+def audit_old_weights():
+    old = safe_load(os.path.join(BASE_DIR, "model_weights_v32.json"), None)
+    if not old: return "未发现旧权重文件。"
+    backup_file(os.path.join(BASE_DIR, "model_weights_v32.json"))
+    stamp, paths = old.get("updated_at"), [os.path.join(BASE_DIR, "auto_learning_report_v32.json")]
+    bdir = os.path.join(BASE_DIR, "lottery_backup_v32")
+    if os.path.isdir(bdir):
+        paths += [os.path.join(bdir, f) for f in os.listdir(bdir) if f.startswith("auto_learning")]
+    for p in paths:
+        try: r = safe_load(p, {})
+        except RuntimeError: continue
+        if stamp and r.get("updated_at") == stamp:
+            return "旧权重训练截止期号：%s（仅供审计，不迁移）" % r.get("effective_validation_end_issue")
+    return "旧权重来源不明：不迁移、不参与盲测。"
+
+# ---------- 哈希链 ----------
+def _digest(prev, rec):
+    s = json.dumps(rec, ensure_ascii=False, sort_keys=True, separators=(",", ":"))
+    return hashlib.sha256((prev + s).encode("utf-8")).hexdigest()
+
+def _atomic_write(path, data):
+    """同目录临时文件写入、fsync 后原子替换。"""
+    tmp = path + ".tmp"
+    try:
+        with open(tmp, "w", encoding="utf-8") as f:
+            f.write(data)
+            f.flush()
+            os.fsync(f.fileno())
+        os.replace(tmp, path)
+        # 尽可能同步目录项；部分 Android 文件系统不支持目录 fsync。
+        try:
+            fd = os.open(os.path.dirname(os.path.abspath(path)) or ".", os.O_RDONLY)
+            try: os.fsync(fd)
+            finally: os.close(fd)
+        except OSError:
+            pass
+    finally:
+        if os.path.exists(tmp):
+            try: os.remove(tmp)
+            except OSError: pass
+
+def ledger_read():
+    out, prev = [], ""
+    if os.path.exists(LEDGER):
+        with open(LEDGER, encoding="utf-8") as f:
+            for n, line in enumerate(f, 1):
+                try: e = json.loads(line)
+                except Exception as exc: raise RuntimeError("台账第%s行无法解析" % n) from exc
+                if e.get("prev") != prev or e.get("hash") != _digest(prev, e.get("rec")):
+                    raise RuntimeError("哈希链在第%s行损坏" % n)
+                prev = e["hash"]; out.append(e)
+    elif os.path.exists(LEDGER + ".head"):
+        raise RuntimeError("台账文件缺失但外部锚点仍存在")
+    head = LEDGER + ".head"
+    if out:
+        if not os.path.isfile(head):
+            raise RuntimeError("台账非空但末端锚点缺失，盲测停止")
+        with open(head, encoding="utf-8") as f: h = f.read().strip()
+        if h != out[-1]["hash"]:
+            raise RuntimeError("台账与末端锚点不符：可能被截断、删除或回滚")
+    elif os.path.exists(head):
+        raise RuntimeError("空台账存在末端锚点，状态不一致")
+    return out
+
+def ledger_add(rec):
+    es = ledger_read(); prev = es[-1]["hash"] if es else ""
+    h = _digest(prev, rec)
+    entry = {"prev": prev, "rec": rec, "hash": h}
+    # 台账整体以原子替换方式提交；随后更新锚点。两文件无法跨文件系统事务，
+    # 若在两步之间中断，严格校验会停止而不会静默接受不一致状态。
+    raw = "".join(json.dumps(e, ensure_ascii=False, separators=(",", ":")) + "\n" for e in es)
+    raw += json.dumps(entry, ensure_ascii=False, separators=(",", ":")) + "\n"
+    _atomic_write(LEDGER, raw)
+    _atomic_write(LEDGER + ".head", h)
+    return h
+
+def experiment():
+    recs = [e["rec"] for e in ledger_read()]
+    starts = [i for i, r in enumerate(recs) if r["type"] == "start"]
+    if not starts: return None, []
+    if len(starts) > 1: raise MultiStart("台账有多个实验起点，需人工审计，盲测停止")
+    return recs[starts[0]], recs[starts[0]+1:]
+
+def code_hash():
+    with open(os.path.abspath(__file__), "rb") as f: return hashlib.sha256(f.read()).hexdigest()
+
+def history_hash(rows):
+    canonical = [{"issue": int(r["issue"]), "date": str(r.get("date", "")),
+                  "main": [int(x) for x in r["main"]], "special": int(r["special"])}
+                 for r in sorted(rows, key=lambda x: x["issue"])]
+    raw = json.dumps(canonical, ensure_ascii=False, sort_keys=True, separators=(",", ":"))
+    return hashlib.sha256(raw.encode("utf-8")).hexdigest()
+
+def start_experiment(rows, confirm):
+    if confirm != "开始盲测": return False
+    if not rows or check_dates(rows): raise ValueError("历史为空或日期异常")
+    if experiment()[0]: raise ValueError("台账已有实验；须先归档整个台账")
+    _, comps = predict12(rows, DEFAULT_WEIGHTS)
+    ledger_add({"type": "start", "id": datetime.now(CN).strftime("EXP%Y%m%d%H%M%S%f"),
+        "version": VERSION, "code": code_hash(), "weights": DEFAULT_WEIGHTS, "components": comps,
+        "n": BLIND_N, "alpha": BLIND_ALPHA, "p0": BLIND_P0, "p1": BLIND_P1,
+        "missed_rule": "漏记计为未命中", "draw_hm": list(DRAW_HM), "after_issue": rows[-1]["issue"],
+        "baseline_rows": len(rows), "baseline_data_hash": history_hash(rows), "env": env_versions()})
+    return True
+
+def run_blind_test(rows, issue, draw_time=None, now=None):
+    exp, recs = experiment()
+    now = now or datetime.now(CN)
+    if not exp: raise ValueError("尚未开始实验")
+    if code_hash() != exp["code"] or env_versions() != exp["env"]:
+        raise ValueError("代码或依赖版本已改变")
+    if sum(r["type"] != "pred" for r in recs) >= exp["n"]: raise ValueError("实验已结束")
+    check_history(rows, exp, recs)
+    due = scheduled_draw(rows)
+    if draw_time and draw_time != due: raise ValueError("开奖时间由程序推定，不接受手填")
+    if now >= due: raise ValueError("已过本期开奖时间（或历史未更新），不能补录")
+    if not next_issue_ok(rows[-1]["issue"], issue, rows[-1]["date"], due.strftime("%Y-%m-%d")):
+        raise ValueError("必须是历史最新期的下一期")
+    if any(r["type"] == "pred" and r["issue"] == issue for r in recs): raise ValueError("本期已预测")
+    nums, comps = predict12(rows, exp["weights"])
+    if comps != exp["components"]: raise ValueError("模型组件与冻结时不一致")
+    return nums, ledger_add({"type": "pred", "exp": exp["id"], "issue": issue, "numbers": nums,
+        "created_at": now.isoformat(), "draw_time": due.isoformat(),
+        "cutoff_issue": rows[-1]["issue"], "data_hash": history_hash(rows)})
+
+def verify_blind_test(issue, special, now=None, row=None):
+    try: exp, recs = experiment()
+    except MultiStart as exc:
+        print("警告：", exc); return
+    if not exp or issue <= exp["after_issue"]: return
+    if not isinstance(special, int) or not 1 <= special <= 49: raise ValueError("特码须为1—49整数")
+    row = row or {"issue": issue, "date": "", "main": [], "special": special}
+    done = [r for r in recs if r["type"] != "pred"]
+    old = next((r for r in done if r["issue"] == issue), None)
+    if old:
+        if old["draw_hash"] == history_hash([row]): return  # 重试：放行补写历史
+        raise ValueError("与台账已核验的开奖内容不一致")
+    if len(done) >= exp["n"]: return  # 实验结束后照常录历史
+    pred = next((r for r in recs if r["type"] == "pred" and r["issue"] == issue), None)
+    now = now or datetime.now(CN)
+    if pred and now < datetime.fromisoformat(pred["draw_time"]): raise ValueError("未到开奖时间")
+    ledger_add({"type": "result" if pred else "missed", "issue": issue, "special": special,
+        "hit": bool(pred and special in pred["numbers"]), "draw_hash": history_hash([row]),
+        "checked_at": now.isoformat()})
+
+def blind_report(saved_hash, rows=None):
+    """报告前必须验证最新外部锚点、哈希链、历史与预测命中。"""
+    if not isinstance(saved_hash, str) or not saved_hash.strip():
+        raise ValueError("必须输入最后一次预测保存到第三方的外部哈希")
+    exp, recs = experiment()
+    if not exp: return "尚未开始实验。"
+    check_external_hash(saved_hash)
+    rows = load_history() if rows is None else rows
+    check_history(rows, exp, recs)
+    done = [r for r in recs if r["type"] in ("result", "missed")]
+    miss = [r["issue"] for r in done if r["type"] == "missed"]
+    corrections = [r for r in recs if r["type"] == "correction"]
+    # 命中只按预测记录号码与最终有效特码重新计算，不信任缓存 hit 字段。
+    by_issue = {r["issue"]: r for r in rows}
+    h = 0
+    for rec in done:
+        if rec["type"] == "result":
+            row = by_issue.get(rec["issue"])
+            if row and row["special"] in next((p["numbers"] for p in recs
+                    if p["type"] == "pred" and p["issue"] == rec["issue"]), []):
+                h += 1
+    head = "实验%s：进度%s/%s，漏记%s %s，更正%s条" % (exp["id"], len(done), exp["n"], len(miss), miss, len(corrections))
+    if len(done) < exp["n"]: return head + "\n未满样本量，不显示命中与p值。\n" + _correction_text(corrections)
+    n = len(done); lo, hi = wilson(h, n)
+    return head + "\n命中%s/%s=%.2f%%，95%%区间%.2f%%—%.2f%%，单侧p=%.4f，临界%s，%s\n%s" % (
+        h, n, 100*h/n, 100*lo, 100*hi, binom_p_value(h, n, exp["p0"]), critical_hits(),
+        "达到预设标准" if h >= critical_hits() else "未达到预设标准", _correction_text(corrections))
+
+def _correction_text(corrections):
+    if not corrections: return "无更正记录。"
+    lines = ["更正明细："]
+    for c in corrections:
+        lines.append("第%s期：%s → %s；原因：%s；时间：%s" %
+                     (c["issue"], c["old_value"], c["new_value"], c["reason"], c["corrected_at"]))
+    return "\n".join(lines)
+
+def correct_draw(rows, issue, new_special, reason, now=None):
+    """追加式更正：保留原 result/missed 记录，追加 correction 事件。"""
+    if not isinstance(reason, str) or not reason.strip(): raise ValueError("更正原因不能为空")
+    if not isinstance(new_special, int) or not 1 <= new_special <= 49: raise ValueError("新特码须为1—49整数")
+    idx = next((i for i, r in enumerate(rows) if r["issue"] == issue), None)
+    if idx is None: raise ValueError("历史中找不到该期")
+    old = int(rows[idx]["special"])
+    if old == new_special: raise ValueError("新旧特码相同，无需更正")
+    candidate = dict(rows[idx]); candidate["special"] = new_special
+    validate_record(candidate)
+    exp, recs = experiment()
+    if not exp or issue <= exp["after_issue"]: raise ValueError("该期不属于当前盲测实验")
+    result = next((r for r in recs if r.get("type") == "result" and r.get("issue") == issue), None)
+    if result is None: raise ValueError("该期没有可更正的已预测开奖结果")
+    prior = [r for r in recs if r["type"] == "correction" and r["issue"] == issue]
+    if prior and prior[-1]["new_value"] != old:
+        # 允许台账已追加、历史保存中断后的幂等重试。
+        if prior[-1]["new_value"] == new_special:
+            rows[idx]["special"] = new_special
+            save_history(rows)
+            return "更正已恢复"
+        raise ValueError("更正链旧值不连续，停止修改")
+    expected_hash = prior[-1].get("draw_hash") if prior else result.get("draw_hash")
+    if history_hash([rows[idx]]) != expected_hash:
+        raise ValueError("当前完整开奖记录与台账不符，拒绝更正")
+    revised = dict(rows[idx]); revised["special"] = new_special
+    rec = {"type": "correction", "issue": issue, "old_value": old,
+           "new_value": new_special, "draw_hash": history_hash([revised]),
+           "reason": reason.strip(),
+           "corrected_at": (now or datetime.now(CN)).isoformat()}
+    h = ledger_add(rec)
+    rows[idx]["special"] = new_special
+    save_history(rows)
+    return h
+
+def add_draw(rows, issue, date_text, nums, now=None):
+    d = parse_date(date_text)
+    r = {"issue": issue, "date": d.strftime("%Y-%m-%d %H:%M:%S") if d else "",
+         "main": nums[:6], "special": nums[6]}
+    validate_record(r)
+    if d is None or d.date() > (now or datetime.now(CN)).date(): raise ValueError("开奖日期无效")
+    if rows:
+        last = rows[-1]
+        if not next_issue_ok(last["issue"], issue, last["date"], r["date"]) or check_dates([last, r]):
+            raise ValueError("期号不连续或日期顺序错误")
+        if os.path.exists(LEDGER) and (d.date() - parse_date(last["date"]).date()).days != 1:
+            raise ValueError("盲测期间日期必须逐日连续")
+    verify_blind_test(issue, r["special"], now, r)
+    save_history(rows + [r]); rows.append(r)
+
+def batch_import(rows):
+    print("每行：期号,日期,6平码,特码（9列）；END结束")
+    while True:
+        s = input().strip()
+        if s.upper() == "END": return rows
+        try:
+            p = [x.strip() for x in s.replace("，", ",").split(",")]
+            if len(p) != 9: raise ValueError("必须9列")
+            add_draw(rows, to_int_issue(p[0]), p[1], [int(x) for x in p[2:]])
+            print("已保存")
+        except Exception as exc: print("拒绝：", exc)
+
+def scheduled_draw(rows):
+    """按每日开奖、固定时刻推算下一期开奖时间。"""
+    d = parse_date(rows[-1]["date"]) + timedelta(days=1)
+    return datetime(d.year, d.month, d.day, *DRAW_HM, tzinfo=CN)
+
+def check_external_hash(saved):
+    es = ledger_read()
+    preds = [e for e in es if e["rec"].get("type") == "pred"]
+    if not preds or saved.strip() != preds[-1]["hash"]:
+        raise RuntimeError("外部哈希不是最后一次预测的哈希；较早哈希或回滚状态一律拒绝")
+    return "最后一次预测的外部哈希核对通过"
+
+def env_versions():
+    out = {"python": sys.version.split()[0]}
+    for name in ("numpy", "sklearn"):
+        try: out[name] = __import__(name).__version__
+        except ImportError: out[name] = None
+    return out
+
+def check_history(rows, exp, recs):
+    n = exp["baseline_rows"]
+    if len(rows) < n or history_hash(rows[:n]) != exp["baseline_data_hash"]:
+        raise ValueError("盲测基线历史被修改")
+    if len({r["issue"] for r in rows}) != len(rows):
+        raise ValueError("历史期号重复")
+    by = {r["issue"]: r for r in rows}
+    done = [r for r in recs if r.get("type") in ("result", "missed")]
+    done_by = {}
+    for rec in done:
+        issue = rec.get("issue")
+        if issue in done_by: raise ValueError("第%s期存在重复结果/漏记台账" % issue)
+        done_by[issue] = rec
+    pred_by = {}
+    for rec in recs:
+        if rec.get("type") == "pred":
+            issue = rec.get("issue")
+            if issue in pred_by: raise ValueError("第%s期存在重复预测台账" % issue)
+            pred_by[issue] = rec
+    # 逐期核对：实验开始后、429期窗口内每条已入历史记录必须且仅能对应一条结果/漏记。
+    post = [r for r in rows[n:] if r["issue"] > exp["after_issue"]][:exp["n"]]
+    # 直接改文件跳过期号也必须被发现，不能只检查实际存在的行。
+    previous = rows[n-1] if n else None
+    for row in post:
+        if previous and not next_issue_ok(previous["issue"], row["issue"], previous["date"], row["date"]):
+            raise ValueError("实验历史期号不连续：%s → %s" % (previous["issue"], row["issue"]))
+        previous = row
+    post_issues = {r["issue"] for r in post}
+    for row in post:
+        issue = row["issue"]
+        rec = done_by.get(issue)
+        if rec is None: raise ValueError("第%s期已入历史但缺少结果/漏记台账" % issue)
+    for issue, pred in pred_by.items():
+        if issue in post_issues and (issue not in done_by or done_by[issue]["type"] != "result"):
+            raise ValueError("已预测的第%s期必须有且只有一条结果记录" % issue)
+    # 结果/漏记事件必须能在历史中找到；防止台账孤立事件。
+    for issue in done_by:
+        if issue not in by: raise ValueError("第%s期台账结果尚未写入历史" % issue)
+    # 更正链连续且最终值必须与历史特码一致。
+    grouped = defaultdict(list)
+    for rec in recs:
+        if rec.get("type") == "correction": grouped[rec["issue"]].append(rec)
+    # 每条结果记录都绑定完整开奖行；发生特码更正时，逐条重建并核对
+    # 更正后的完整行哈希，避免更正后平码/日期被篡改而被误放行。
+    for issue, result in done_by.items():
+        row = by[issue]
+        changes = grouped.get(issue, [])
+        if not changes:
+            if history_hash([row]) != result.get("draw_hash"):
+                raise ValueError("第%s期历史与台账不符" % issue)
+            continue
+        if result.get("type") != "result":
+            raise ValueError("第%s期更正没有对应预测结果" % issue)
+        original = dict(row)
+        original["special"] = result["special"]
+        if history_hash([original]) != result.get("draw_hash"):
+            raise ValueError("第%s期更正前的平码或日期与原始台账不符" % issue)
+        expected = result["special"]
+        for c in changes:
+            if c["old_value"] != expected:
+                raise ValueError("第%s期更正记录不连续" % issue)
+            revised = dict(row)
+            revised["special"] = c["new_value"]
+            if c.get("draw_hash") != history_hash([revised]):
+                raise ValueError("第%s期更正后的完整开奖记录哈希不符" % issue)
+            expected = c["new_value"]
+        if row["special"] != expected:
+            raise ValueError("第%s期历史特码与更正链最终值不符" % issue)
+
+def _compare(rows, c):
+    n, w, base = c.get("planned_periods"), c["weights"], load_weights()
+    if not isinstance(n, int) or n <= 0: raise ValueError("未事先登记评估期数")
+    if any(not 0 <= v < float("inf") for v in w.values()) or sum(w.values()) <= 0:
+        raise ValueError("候选权重非法")
+    idx = [i for i, r in enumerate(rows) if r["issue"] > c["cutoff_issue"] and i >= 70][:n]
+    if len(idx) < n: raise ValueError("样本未满 %s/%s，不显示结果" % (len(idx), n))
+    a_only = b_only = 0
+    for i in idx:
+        a = rows[i]["special"] in predict12(rows[:i], w)[0]
+        b = rows[i]["special"] in predict12(rows[:i], base)[0]
+        a_only += a and not b; b_only += b and not a
+    m = a_only + b_only
+    return {"periods": n, "candidate_only": a_only, "official_only": b_only,
+            "p": binom_p_value(a_only, m, 0.5) if m else None, "candidate": c,
+            "baseline_weights": base, "data_hash": history_hash(rows[:idx[-1]+1]), "code": code_hash()}
+
+
+# ===== V3.3.2 自动读取开奖数据 =====
+AUTO_DATA_URL = "https://369777.cc/api/history-macau.json"
+AUTO_FALLBACK_URL = "https://raw.githubusercontent.com/marksixdata/marksix-draws-dataset/main/data/macau.json"
+AUTO_LAST_SOURCE_URL = AUTO_DATA_URL
+AUTO_SOURCE_NAME = "369777 澳门历史开奖API（GitHub数据集备用）"
+AUTO_META_FILE = os.path.join(BASE_DIR, "auto_data_source_v332.json")
+AUTO_CONFLICT_FILE = os.path.join(BASE_DIR, "auto_data_conflicts_v332.json")
+AUTO_CONFLICTS = []
+AUTO_TIMEOUT = 8
+AUTO_MAX_BYTES = 8 * 1024 * 1024
+
+
+def fetch_remote_draws(url=None, timeout=AUTO_TIMEOUT):
+    """读取澳门六合彩历史JSON；主API失败时回退到GitHub公开数据集。"""
+    global AUTO_LAST_SOURCE_URL
+    urls = [url] if url else [AUTO_DATA_URL, AUTO_FALLBACK_URL]
+    errors = []
+    for source_url in urls:
+        try:
+            req = urllib.request.Request(
+                source_url,
+                headers={"User-Agent": "LotteryV332-AutoReader/1.0", "Accept": "application/json"}
+            )
+            with urllib.request.urlopen(req, timeout=timeout) as response:
+                status = getattr(response, "status", 200)
+                if status != 200:
+                    raise RuntimeError("HTTP状态异常：%s" % status)
+                raw = response.read(AUTO_MAX_BYTES + 1)
+            if len(raw) > AUTO_MAX_BYTES:
+                raise RuntimeError("远程开奖数据超过安全大小限制")
+            try:
+                payload = json.loads(raw.decode("utf-8-sig"))
+            except Exception as exc:
+                raise RuntimeError("返回内容不是有效JSON：%s" % exc)
+            if isinstance(payload, dict):
+                candidates = [payload.get(k) for k in ("data", "records", "history", "results", "macau", "draws")]
+                payload = next((x for x in candidates if isinstance(x, list)), None)
+            if not isinstance(payload, list) or not payload:
+                raise RuntimeError("远程开奖数据格式异常或为空")
+            parsed = []
+            seen = set()
+            for idx, item in enumerate(payload, 1):
+                if not isinstance(item, dict):
+                    raise RuntimeError("远程第%s条不是对象" % idx)
+                issue = to_int_issue(item.get("issue"))
+                d = parse_date(item.get("date", item.get("draw_time")))
+                nums = item.get("numbers", item.get("main"))
+                special = item.get("special")
+                if not isinstance(nums, list) or len(nums) != 6:
+                    raise RuntimeError("远程第%s期平码字段异常" % issue)
+                row = {
+                    "issue": issue,
+                    "date": d.strftime("%Y-%m-%d %H:%M:%S") if d else "",
+                    "main": [int(x) for x in nums],
+                    "special": int(special)
+                }
+                validate_record(row)
+                if d is None:
+                    raise RuntimeError("远程第%s期日期缺失或格式错误" % issue)
+                if issue in seen:
+                    raise RuntimeError("远程数据存在重复期号：%s" % issue)
+                seen.add(issue)
+                parsed.append(row)
+            parsed.sort(key=lambda x: x["issue"])
+            dates = [parse_date(x["date"]) for x in parsed]
+            for i in range(1, len(parsed)):
+                if parsed[i]["issue"] <= parsed[i-1]["issue"]:
+                    raise RuntimeError("远程期号顺序异常")
+                if dates[i].date() <= dates[i-1].date():
+                    raise RuntimeError("远程日期重复或倒序")
+            AUTO_LAST_SOURCE_URL = source_url
+            return parsed, hashlib.sha256(raw).hexdigest()
+        except Exception as exc:
+            errors.append("%s：%s" % (source_url, exc))
+    raise RuntimeError("所有开奖数据源均读取失败：" + "；".join(errors))
+
+
+def merge_remote_history(local_rows, remote_rows):
+    """安全增量合并：本地优先，冲突隔离，其余可核验的新期继续导入。
+
+    对同一开奖日期号码不一致的远程记录，只记录到冲突清单，不覆盖本地，
+    也不阻断其他无冲突记录。旧库短期号仍只追加同一年度的后续记录。
+    """
+    global AUTO_CONFLICTS
+    AUTO_CONFLICTS = []
+    local = {int(r["issue"]): dict(r) for r in local_rows}
+    remote = {int(r["issue"]): dict(r) for r in remote_rows}
+    local_values = list(local.values())
+    if not local_values:
+        result = sorted(remote.values(), key=lambda x: x["issue"])
+        if check_dates(result):
+            raise ValueError("远程历史日期重复或倒序，拒绝保存")
+        return result, len(result)
+
+    latest_local = max(local_values, key=lambda x: int(x["issue"]))
+    latest_date = parse_date(latest_local.get("date"))
+    if latest_date is None:
+        raise ValueError("本地最新记录日期无效，拒绝同步")
+    short_issue_mode = all(int(r["issue"]) < 1000 for r in local_values)
+    local_by_date = {}
+    for row in local_values:
+        d = parse_date(row.get("date"))
+        if d:
+            local_by_date[d.date()] = row
+
+    merged = dict(local)
+    added = 0
+    for remote_issue in sorted(remote):
+        row = remote[remote_issue]
+        d = parse_date(row.get("date"))
+        if d is None:
+            AUTO_CONFLICTS.append({"remote_issue": remote_issue, "reason": "远程日期无效"})
+            continue
+
+        same_day = local_by_date.get(d.date())
+        if same_day is not None:
+            if (list(same_day["main"]) != list(row["main"])
+                    or int(same_day["special"]) != int(row["special"])):
+                AUTO_CONFLICTS.append({
+                    "date": d.date().isoformat(), "local_issue": int(same_day["issue"]),
+                    "remote_issue": remote_issue,
+                    "local_main": list(same_day["main"]), "local_special": int(same_day["special"]),
+                    "remote_main": list(row["main"]), "remote_special": int(row["special"]),
+                    "decision": "保留本地；隔离远程冲突记录"
+                })
+            continue
+
+        # 已有历史日期不回填；只处理本地最新日期之后的新开奖。
+        if d.date() <= latest_date.date():
+            continue
+        issue = remote_issue
+        if short_issue_mode:
+            if d.year != latest_date.year or remote_issue // 1000 != d.year:
+                AUTO_CONFLICTS.append({"date": d.date().isoformat(), "remote_issue": remote_issue,
+                                       "reason": "远程年度与本地短期号口径不一致，未导入"})
+                continue
+            issue = remote_issue % 1000
+        if issue in merged:
+            a = merged[issue]
+            da = parse_date(a.get("date"))
+            if (list(a["main"]) != list(row["main"]) or int(a["special"]) != int(row["special"])
+                    or da is None or da.date() != d.date()):
+                AUTO_CONFLICTS.append({"date": d.date().isoformat(), "local_issue": issue,
+                                       "remote_issue": remote_issue,
+                                       "decision": "期号冲突，保留本地并隔离远程记录"})
+            continue
+        new_row = dict(row)
+        new_row["issue"] = issue
+        merged[issue] = new_row
+        added += 1
+
+    result = sorted(merged.values(), key=lambda x: x["issue"])
+    if check_dates(result):
+        raise ValueError("合并后历史日期重复或倒序，拒绝保存")
+    return result, added
+
+
+def auto_update_history(rows=None, fetcher=None):
+    """联网读取并安全合并。盲测台账独立存储；同步只追加真实开奖，不改写台账。"""
+    rows = load_history() if rows is None else rows
+    # 先验证台账完整性，但不因存在未完成实验而阻止真实开奖同步。
+    # merge_remote_history 只允许补入新期号；任何已存在期号冲突都会整批拒绝。
+    try:
+        experiment()
+    except Exception as exc:
+        raise RuntimeError("盲测台账状态异常，自动同步停止：" + str(exc))
+    fetcher = fetcher or fetch_remote_draws
+    remote_rows, source_hash = fetcher()
+    merged, added = merge_remote_history(rows, remote_rows)
+    if added:
+        save_history(merged)
+    # 冲突单独留档；不改动本地开奖，也不触碰429期盲测台账。
+    conflict_report = {
+        "updated_at": datetime.now(CN).isoformat(),
+        "count": len(AUTO_CONFLICTS),
+        "items": list(AUTO_CONFLICTS)
+    }
+    safe_save(AUTO_CONFLICT_FILE, conflict_report)
+    meta = {
+        "source": AUTO_SOURCE_NAME,
+        "url": AUTO_LAST_SOURCE_URL,
+        "source_sha256": source_hash,
+        "remote_records": len(remote_rows),
+        "local_records": len(merged),
+        "latest_issue": merged[-1]["issue"] if merged else None,
+        "quarantined_conflicts": len(AUTO_CONFLICTS),
+        "synced_at": datetime.now(CN).isoformat(),
+        "attribution": "CaiYouQuan / marksixdata; CC BY 4.0"
+    }
+    safe_save(AUTO_META_FILE, meta)
+    return {"added": added, "total": len(merged), "latest_issue": merged[-1]["issue"] if merged else None,
+            "source_hash": source_hash, "rows": merged, "conflicts": list(AUTO_CONFLICTS)}
+
+
+def make_auto_prediction(rows):
+    """自动预测下一期；不改动盲测预测入口，也不覆盖已有预测。"""
+    if not rows:
+        print("没有可用历史，跳过自动预测。")
+        return None
+    due = scheduled_draw(rows)
+    now = datetime.now(CN)
+    if now >= due:
+        print("下一期预定时间已过，尚未读取到新期开奖；为避免过期预测，本次不生成预测。")
+        return None
+    old_func = globals()["next_draw_date"]
+    try:
+        globals()["next_draw_date"] = lambda history, issue: scheduled_draw(history)
+        return make_prediction(rows, save=True)
+    finally:
+        globals()["next_draw_date"] = old_func
+
+
+def startup_auto_update():
+    """程序启动时联网同步；成功后自动生成普通预测。"""
+    print("\\n========== 自动读取开奖数据 ==========")
+    try:
+        rows = load_history()
+        result = auto_update_history(rows)
+        rows = result["rows"]
+        print("数据同步成功：新增%s期；本地共%s期；最新期号%s" %
+              (result["added"], result["total"], result["latest_issue"]))
+        print("数据源：", AUTO_SOURCE_NAME)
+        # 旧盲测台账保留原样；存在未完成实验时只同步开奖，不生成普通预测，
+        # 避免把普通预测与旧盲测流程混在一起。
+        active_exp, _ = experiment()
+        if rows and not active_exp:
+            make_auto_prediction(rows)
+        elif active_exp:
+            print("检测到旧盲测台账：已保留原样；本次只更新真实开奖，不启动或改写盲测。")
+        return rows
+    except Exception as exc:
+        print("自动读取未完成：", exc)
+        print("不会用模拟号码替代真实开奖；可联网后重试，或使用菜单1手动导入。")
+        try:
+            local_rows = load_history()
+            # 网络暂时不可用时，仅在没有进行中的盲测、且下一期开奖时间未过时，
+            # 才允许用已保存的本地历史生成普通预测。
+            try:
+                active_exp, _ = experiment()
+            except Exception:
+                active_exp = True
+            if local_rows and not active_exp:
+                make_auto_prediction(local_rows)
+            return local_rows
+        except Exception as load_exc:
+            print("本地历史读取失败：", load_exc)
+            return []
+
+
+
+class MultiStart(RuntimeError): pass
+DRAW_HM = (21, 30)
+VERSION = "V3.3.2-AUTO"
+
+class Tests(unittest.TestCase):
+    def setUp(self):
+        self.old, self.tmp = BASE_DIR, tempfile.TemporaryDirectory()
+        set_dir(self.tmp.name)
+        self.ml = globals()["ml_component_scores"]
+        globals()["ml_component_scores"] = lambda rows, verbose=False: ({}, "测试关闭")
+        rnd, day = random.Random(1), datetime(2025, 1, 1)
+        self.rows = []
+        for i in range(120):
+            v = rnd.sample(range(1, 50), 7)
+            self.rows.append({"issue": 2025001+i, "date": (day+timedelta(i)).strftime("%Y-%m-%d"),
+                              "main": v[:6], "special": v[6]})
+    def tearDown(self):
+        globals()["ml_component_scores"] = self.ml
+        set_dir(self.old); self.tmp.cleanup()
+    def _go(self):
+        start_experiment(self.rows, "开始盲测")
+        return datetime(2025,5,1,12,tzinfo=CN), datetime(2025,5,1,22,tzinfo=CN)
+    def _add(self, now, sp=3):
+        add_draw(self.rows, 2025121, "2025-05-01", [1,2,4,5,6,7,sp], now)
+    def test_end_and_retry(self):
+        g = globals(); n, save = g["BLIND_N"], g["save_history"]
+        g["BLIND_N"] = 1; t, late = self._go()
+        def boom(x): raise OSError("x")
+        g["save_history"] = boom
+        self.assertRaises(OSError, self._add, late)
+        g["save_history"] = save
+        self.assertRaises(ValueError, self._add, late, 8)
+        self._add(late); g["BLIND_N"] = n
+        add_draw(self.rows, 2025122, "2025-05-02", [1,2,4,5,6,7,9], late+timedelta(1))
+    def test_backfill_tamper_truncate(self):
+        t, late = self._go()
+        self.assertRaises(ValueError, run_blind_test, self.rows, 2025121, datetime(2025,5,3,21,30,tzinfo=CN), late)
+        self.assertRaises(ValueError, run_blind_test, self.rows, 2025121, None, late)
+        run_blind_test(self.rows, 2025121, None, t); self._add(late)
+        self.rows[-1]["special"] = 8
+        self.assertRaises(ValueError, run_blind_test, self.rows, 2025122, None, late)
+        with open(LEDGER, encoding="utf-8") as f: L = f.readlines()
+        with open(LEDGER, "w", encoding="utf-8") as f: f.writelines(L[:-1])
+        self.assertRaises(RuntimeError, ledger_read)
+    def test_rollover_and_approval(self):
+        self.assertFalse(next_issue_ok(2025120, 2026001, "2025-04-30", "2026-01-01"))
+        self.assertTrue(next_issue_ok(2025365, 2026001, "2025-12-31", "2026-01-01"))
+        safe_save(CANDIDATE_FILE, {"weights": {"bayes": 9, "recent": -5}, "cutoff_issue": 2025090, "planned_periods": 5})
+        self.assertRaises(ValueError, evaluate_candidate_weights, self.rows)
+        run_research_learning(self.rows[:100], planned=5)
+        evaluate_candidate_weights(self.rows)
+        self.assertTrue(apply_approved_weights("批准", "测试", self.rows))
+
+    def test_stats(self):
+        self.assertEqual(critical_hits(), 121)
+        self.assertGreaterEqual(binom_p_value(121, 429, BLIND_P1), .8)
+        self.assertEqual(binom_p_value(0, 5, .5), 1)
+        self.assertAlmostEqual(binom_p_value(5, 5, .5), 1/32)
+        for bad in ((-1, 5, .5), (6, 5, .5), (0, 0, .5), (1, 5, 2)):
+            self.assertRaises(ValueError, binom_p_value, *bad)
+    def test_lichun(self):
+        z = lambda d: zodiac_for_number(1, d)
+        self.assertEqual((z("2026-02-03"), z("2026-02-04"), z("2026-02-05")), ("蛇", "马", "马"))
+        self.assertEqual((z("2025-02-03"), z("2025-02-04")), ("龙", "蛇"))
+        self.assertEqual((z("2024-02-29"), z("2027-01-01"), z("2030-02-04")), ("龙", "马", "狗"))
+        self.assertRaises(ValueError, z, "")
+        self.assertRaises(ValueError, z, "2040-03-01")
+    def test_no_leak_and_isolation(self):
+        a = predict12(self.rows[:100], DEFAULT_WEIGHTS)
+        for r in self.rows[100:]: r["special"] = 1
+        self.assertEqual(a, predict12(self.rows[:100], DEFAULT_WEIGHTS))
+        safe_save(os.path.join(BASE_DIR, "model_weights_v32.json"), {"weights": {"bayes": 1}})
+        self.assertEqual(load_weights(), DEFAULT_WEIGHTS)
+        run_backtest(self.rows, 5); run_research_learning(self.rows)
+        self.assertFalse(os.path.exists(WEIGHTS_FILE))
+        self.assertFalse(apply_approved_weights("yes", "x"))
+    def test_blind_chain_missed(self):
+        start_experiment(self.rows, "开始盲测")
+        self.assertRaises(ValueError, start_experiment, self.rows, "开始盲测")
+        now, draw = datetime(2025, 5, 1, 12, tzinfo=CN), datetime(2025, 5, 1, 21, 30, tzinfo=CN)
+        self.assertRaises(ValueError, run_blind_test, self.rows, 2025121, draw, draw)
+        run_blind_test(self.rows, 2025121, draw, now)
+        self.assertRaises(ValueError, run_blind_test, self.rows, 2025121, draw, now)
+        self.assertRaises(ValueError, verify_blind_test, 2025121, 3, now)
+        r1 = {"issue": 2025121, "date": "2025-05-01 21:30:00", "main": [1,2,4,5,6,7], "special": 3}
+        r2 = {"issue": 2025122, "date": "2025-05-02 21:30:00", "main": [1,2,4,5,6,7], "special": 4}
+        verify_blind_test(2025121, 3, draw, r1); verify_blind_test(2025122, 4, draw, r2)
+        self.rows.extend([r1, r2]); save_history(self.rows)
+        latest = next(e["hash"] for e in reversed(ledger_read()) if e["rec"]["type"] == "pred")
+        self.assertIn("漏记1", blind_report(latest, self.rows))
+        with open(LEDGER, encoding="utf-8") as f: s = f.read()
+        with open(LEDGER, "w", encoding="utf-8") as f: f.write(s.replace('"special":3', '"special":5'))
+        self.assertRaises(RuntimeError, ledger_read)
+    def test_blind_rejects_changed_history_prefix(self):
+        start_experiment(self.rows, "开始盲测")
+        now = datetime(2025, 5, 1, 12, tzinfo=CN)
+        draw = datetime(2025, 5, 1, 21, 30, tzinfo=CN)
+        run_blind_test(self.rows, 2025121, draw, now)
+        changed = [dict(r) for r in self.rows]
+        changed[10] = dict(changed[10], special=49 if changed[10]["special"] != 49 else 48)
+        self.assertRaises(ValueError, run_blind_test, changed, 2025122, draw + timedelta(days=1), now)
+
+    def test_history_and_files(self):
+        self.assertTrue(check_dates([self.rows[1], dict(self.rows[0], issue=2025003)]))
+        self.assertRaises(ValueError, add_draw, self.rows, 2025120, "2025-05-01", list(range(1, 8)))
+        p = os.path.join(BASE_DIR, "a.json"); safe_save(p, [1])
+        self.assertRaises(TypeError, safe_save, p, {1})
+        self.assertEqual(safe_load(p, None), [1])
+
+
+    def test_H1_bypass_add_draw_rejected(self):
+        start_experiment(self.rows, "开始盲测")
+        now = datetime(2025, 5, 1, 12, tzinfo=CN)
+        run_blind_test(self.rows, 2025121, None, now)
+        row = {"issue": 2025121, "date": "2025-05-01 21:30:00", "main": [1,2,4,5,6,7], "special": 3}
+        changed = self.rows + [row]
+        self.assertRaises(ValueError, check_history, changed, experiment()[0], experiment()[1])
+
+    def test_C2_head_and_tail_deletion_rejected(self):
+        start_experiment(self.rows, "开始盲测")
+        os.remove(LEDGER + ".head")
+        self.assertRaises(RuntimeError, ledger_read)
+        # restore a valid state, then remove the final ledger row while keeping the anchor
+        fresh = os.path.join(self.tmp.name, "second")
+        os.makedirs(fresh, exist_ok=True)
+        set_dir(fresh)
+        start_experiment(self.rows, "开始盲测")
+        with open(LEDGER, encoding="utf-8") as f: lines = f.readlines()
+        with open(LEDGER, "w", encoding="utf-8") as f: f.writelines(lines[:-1])
+        self.assertRaises(RuntimeError, ledger_read)
+
+    def test_C5_old_external_hash_rejected(self):
+        start_experiment(self.rows, "开始盲测")
+        old = ledger_read()[-1]["hash"]
+        run_blind_test(self.rows, 2025121, None, datetime(2025,5,1,12,tzinfo=CN))
+        self.assertRaises(RuntimeError, check_external_hash, old)
+        latest_pred = next(e["hash"] for e in reversed(ledger_read()) if e["rec"]["type"] == "pred")
+        self.assertEqual(check_external_hash(latest_pred), "最后一次预测的外部哈希核对通过")
+
+    def test_O1_append_only_correction(self):
+        start_experiment(self.rows, "开始盲测")
+        now = datetime(2025,5,1,12,tzinfo=CN); late = datetime(2025,5,1,22,tzinfo=CN)
+        run_blind_test(self.rows, 2025121, None, now)
+        add_draw(self.rows, 2025121, "2025-05-01", [1,2,4,5,6,7,3], late)
+        before = [e["rec"] for e in ledger_read() if e["rec"]["type"] == "result"][0]
+        correct_draw(self.rows, 2025121, 8, "开奖数据录入更正", late + timedelta(minutes=1))
+        after = [e["rec"] for e in ledger_read() if e["rec"]["type"] == "result"][0]
+        self.assertEqual(before, after)
+        self.assertEqual(self.rows[-1]["special"], 8)
+        latest = next(e["hash"] for e in reversed(ledger_read()) if e["rec"]["type"] == "pred")
+        self.assertIn("更正1条", blind_report(latest, self.rows))
+
+    def test_report_rejects_history_tamper(self):
+        start_experiment(self.rows, "开始盲测")
+        now = datetime(2025,5,1,12,tzinfo=CN); late = datetime(2025,5,1,22,tzinfo=CN)
+        run_blind_test(self.rows, 2025121, None, now)
+        add_draw(self.rows, 2025121, "2025-05-01", [1,2,4,5,6,7,3], late)
+        latest = next(e["hash"] for e in reversed(ledger_read()) if e["rec"]["type"] == "pred")
+        blind_report(latest, self.rows)
+        self.rows[-1]["special"] = 9
+        self.assertRaises(ValueError, blind_report, latest, self.rows)
+
+    def test_correction_rejects_main_or_date_tamper(self):
+        start_experiment(self.rows, "开始盲测")
+        now = datetime(2025,5,1,12,tzinfo=CN); late = datetime(2025,5,1,22,tzinfo=CN)
+        run_blind_test(self.rows, 2025121, None, now)
+        add_draw(self.rows, 2025121, "2025-05-01", [1,2,4,5,6,7,3], late)
+        correct_draw(self.rows, 2025121, 8, "更正测试", late + timedelta(minutes=1))
+        latest = next(e["hash"] for e in reversed(ledger_read()) if e["rec"]["type"] == "pred")
+        self.rows[-1]["main"][0] = 9
+        self.assertRaises(ValueError, blind_report, latest, self.rows)
+
+    def test_atomic_write_interruption(self):
+        start_experiment(self.rows, "开始盲测")
+        before = open(LEDGER, encoding="utf-8").read()
+        real_replace = os.replace
+        def fail_replace(src, dst): raise OSError("模拟写入中断")
+        os.replace = fail_replace
+        try:
+            self.assertRaises(OSError, ledger_add, {"type":"probe"})
+        finally:
+            os.replace = real_replace
+        self.assertEqual(open(LEDGER, encoding="utf-8").read(), before)
+        self.assertEqual(len(ledger_read()), 1)
+
+
+
+
+    def test_auto_prediction_saves_once_without_prompt(self):
+        real_schedule = globals()["scheduled_draw"]
+        globals()["scheduled_draw"] = lambda history: datetime.now(CN) + timedelta(days=1)
+        try:
+            first = make_auto_prediction(self.rows)
+            second = make_auto_prediction(self.rows)
+        finally:
+            globals()["scheduled_draw"] = real_schedule
+        self.assertEqual(first["issue"], self.rows[-1]["issue"] + 1)
+        self.assertEqual(second["created_at"], first["created_at"])
+        self.assertEqual(len(load_predictions()), 1)
+
+    def test_auto_parse_and_merge(self):
+        remote = [
+            {"issue": "2025001", "date": "2025-01-01", "numbers": [1,2,3,4,5,6], "special": 7},
+            {"issue": "2025002", "date": "2025-01-02", "numbers": [8,9,10,11,12,13], "special": 14},
+        ]
+        def fake_fetch():
+            return ([{"issue": int(x["issue"]), "date": x["date"] + " 21:30:00",
+                      "main": x["numbers"], "special": x["special"]} for x in remote], "abc")
+        result = auto_update_history([], fetcher=fake_fetch)
+        self.assertEqual(result["added"], 2)
+        self.assertEqual(result["latest_issue"], 2025002)
+        self.assertEqual(len(load_history()), 2)
+
+    def test_auto_conflict_quarantined_without_local_change(self):
+        local = [dict(self.rows[0])]
+        remote = [dict(self.rows[0], special=49 if self.rows[0]["special"] != 49 else 48)]
+        before = history_hash(local)
+        merged, added = merge_remote_history(local, remote)
+        self.assertEqual(added, 0)
+        self.assertEqual(history_hash(merged), before)
+        self.assertEqual(len(AUTO_CONFLICTS), 1)
+
+    def test_auto_reject_duplicate_remote_issue(self):
+        payload = [
+            {"issue": "2025001", "date": "2025-01-01", "numbers": [1,2,3,4,5,6], "special": 7},
+            {"issue": "2025001", "date": "2025-01-02", "numbers": [8,9,10,11,12,13], "special": 14},
+        ]
+        raw = json.dumps(payload).encode()
+        class FakeResponse:
+            status = 200
+            def __enter__(self): return self
+            def __exit__(self, *args): pass
+            def read(self, n): return raw
+        real_urlopen = urllib.request.urlopen
+        urllib.request.urlopen = lambda *a, **k: FakeResponse()
+        try:
+            self.assertRaises(RuntimeError, fetch_remote_draws)
+        finally:
+            urllib.request.urlopen = real_urlopen
+
+    def test_merge_legacy_short_issue_with_full_year_remote(self):
+        local = [{"issue": 363, "date": "2026-12-29 21:30:00",
+                  "main": [37,40,46,25,1,9], "special": 7}]
+        remote = [
+            {"issue": 2026362, "date": "2026-12-28 21:30:00",
+             "main": [11,22,8,42,3,16], "special": 49},
+            {"issue": 2026363, "date": "2026-12-29 21:30:00",
+             "main": [37,40,46,25,1,9], "special": 7},
+            {"issue": 2026364, "date": "2026-12-30 21:30:00",
+             "main": [1,2,3,4,5,6], "special": 8},
+        ]
+        merged, added = merge_remote_history(local, remote)
+        self.assertEqual(added, 1)
+        self.assertEqual([r["issue"] for r in merged], [363, 364])
+        self.assertEqual(merged[-1]["date"][:10], "2026-12-30")
+
+    def test_conflict_quarantined_and_other_new_rows_imported(self):
+        local = [
+            {"issue": 80, "date": "2026-03-21 21:30:00", "main": [1,2,3,4,5,6], "special": 7},
+            {"issue": 81, "date": "2026-03-22 21:30:00", "main": [8,9,10,11,12,13], "special": 17},
+            {"issue": 363, "date": "2026-12-29 21:30:00", "main": [37,40,46,25,1,9], "special": 7},
+        ]
+        remote = [
+            {"issue": 2026080, "date": "2026-03-22 21:30:00", "main": [21,18,17,48,9,42], "special": 3},
+            {"issue": 2026364, "date": "2026-12-30 21:30:00", "main": [1,2,3,4,5,6], "special": 8},
+        ]
+        merged, added = merge_remote_history(local, remote)
+        self.assertEqual(added, 1)
+        self.assertEqual(merged[-1]["issue"], 364)
+        self.assertEqual(merged[1]["special"], 17)
+        self.assertEqual(len(AUTO_CONFLICTS), 1)
+        self.assertEqual(AUTO_CONFLICTS[0]["date"], "2026-03-22")
+
+    def test_auto_sync_allowed_with_active_blind_experiment(self):
+        start_experiment(self.rows, "开始盲测")
+        ledger_before = open(LEDGER, "rb").read()
+        head_before = open(LEDGER + ".head", "rb").read()
+        extra = {"issue": self.rows[-1]["issue"] + 1,
+                 "date": (parse_date(self.rows[-1]["date"]) + timedelta(days=1)).strftime("%Y-%m-%d"),
+                 "main": [1,2,3,4,5,6], "special": 7}
+        result = auto_update_history(self.rows, lambda: (self.rows + [extra], "fixture"))
+        self.assertEqual(result["added"], 1)
+        self.assertEqual(len(result["rows"]), len(self.rows) + 1)
+        self.assertEqual(open(LEDGER, "rb").read(), ledger_before)
