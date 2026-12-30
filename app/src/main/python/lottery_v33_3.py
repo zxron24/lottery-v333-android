@@ -2162,7 +2162,8 @@ def main():
 set_dir(os.path.dirname(os.path.abspath(__file__)))
 if __name__ == "__main__":
     if os.environ.get("LOTTERY_RUN_TESTS") == "1":
-        unittest.TextTestRunner(verbosity=2).run(
+        result = unittest.TextTestRunner(verbosity=2).run(
             unittest.defaultTestLoader.loadTestsFromTestCase(Tests))
+        raise SystemExit(0 if result.wasSuccessful() else 1)
     else:
         main()
