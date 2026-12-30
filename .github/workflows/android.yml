@@ -70,16 +70,31 @@ jobs:
             adb shell pm list packages | grep -F "com.zxron24.lottery"
             echo "===== ACTIVITY / PROCESS STATE ====="
             adb shell dumpsys activity activities | grep -E "topResumedActivity|com.zxron24.lottery.v3333/com.zxron24.lottery.MainActivity"
-            echo "===== UI HIERARCHY ====="
-            adb shell uiautomator dump /sdcard/window.xml
-            adb pull /sdcard/window.xml /tmp/lottery-window.xml
-            grep -q "澳门六合彩智能分析系统" /tmp/lottery-window.xml
-            echo "Expected app title found in UI hierarchy."
             echo "===== CRASH BUFFER ====="
             adb logcat -b crash -d -v threadtime
             echo "===== APP / PYTHON LOGCAT ====="
             adb logcat -d -v threadtime | grep -E "com.zxron24.lottery.v3333|Chaquopy|Python|FATAL EXCEPTION|AndroidRuntime|UnsatisfiedLinkError|ModuleNotFoundError|ImportError" | tail -n 500 || true
-            ! adb logcat -d -v brief | grep -E "FATAL EXCEPTION|UnsatisfiedLinkError|ModuleNotFoundError|ImportError"
+            if adb logcat -d -v brief | grep -E "FATAL EXCEPTION|UnsatisfiedLinkError|ModuleNotFoundError|ImportError"; then
+              echo "Fatal app/Python error detected."
+              exit 1
+            fi
+            echo "===== SCREENSHOT FALLBACK ====="
+            adb exec-out screencap -p > /tmp/lottery-screen.png
+            test -s /tmp/lottery-screen.png
+            echo "Screenshot captured."
+            echo "===== UI HIERARCHY (BEST EFFORT) ====="
+            if adb shell uiautomator dump /sdcard/window.xml >/tmp/uiautomator.txt 2>&1 && adb pull /sdcard/window.xml /tmp/lottery-window.xml >/dev/null 2>&1; then
+              if grep -q "澳门六合彩智能分析系统" /tmp/lottery-window.xml; then
+                echo "Expected app title found in UI hierarchy."
+              else
+                echo "UI hierarchy was available but expected title was not found."
+                cat /tmp/lottery-window.xml
+                exit 1
+              fi
+            else
+              echo "UIAutomator is unavailable on this emulator; activity/process and screenshot checks are used."
+              cat /tmp/uiautomator.txt
+            fi
 
       - name: Build fixed-signed release APK when keystore secrets are configured
         id: release_signing
@@ -109,4 +124,13 @@ jobs:
           name: lottery-v3333-android-signed-release
           path: app/build/outputs/apk/release/app-release.apk
           if-no-files-found: error
+          retention-days: 7
+
+      - name: Upload emulator screenshot
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: lottery-v3333-emulator-screenshot
+          path: /tmp/lottery-screen.png
+          if-no-files-found: ignore
           retention-days: 7
