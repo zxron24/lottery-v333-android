@@ -1,0 +1,85 @@
+# -*- coding: utf-8 -*-
+"""Regression tests for verified full app-private backup/restore."""
+import base64
+import io
+import json
+import os
+import tempfile
+import unittest
+import zipfile
+
+import lottery_v33_3 as engine
+import service
+
+
+class BackupRestoreTests(unittest.TestCase):
+    def setUp(self):
+        self.temp = tempfile.TemporaryDirectory()
+        service.initialize(self.temp.name)
+
+    def tearDown(self):
+        self.temp.cleanup()
+        service._DATA_DIR = None
+
+    def _row(self, issue=2026001):
+        return {
+            "issue": issue, "date": "2026-01-01",
+            "main": [1, 2, 3, 4, 5, 6], "special": 7,
+        }
+
+    def test_full_backup_round_trip_restores_history_predictions_and_auxiliary_files(self):
+        engine.save_history([self._row()])
+        engine.save_predictions([{
+            "issue": 2026002, "numbers": list(range(1, 13)),
+            "zodiacs": ["鼠", "牛", "虎", "兔", "龙", "蛇"],
+        }])
+        with open(engine.WEIGHTS_FILE, "w", encoding="utf-8") as stream:
+            json.dump({"official": "keep"}, stream)
+
+        encoded = service.export_backup_base64()
+        self.assertTrue(encoded)
+        engine.save_history([self._row(2026003)])
+        engine.save_predictions([])
+        os.remove(engine.WEIGHTS_FILE)
+
+        restored = service.restore_backup_base64(encoded)
+        self.assertTrue(restored["ok"], restored)
+        self.assertEqual([r["issue"] for r in engine.load_history()], [2026001])
+        self.assertEqual(len(engine.load_predictions()), 1)
+        with open(engine.WEIGHTS_FILE, "r", encoding="utf-8") as stream:
+            self.assertEqual(json.load(stream), {"official": "keep"})
+
+    def test_restore_rejects_tampered_payload_without_mutating_existing_data(self):
+        engine.save_history([self._row()])
+        encoded = service.export_backup_base64()
+        raw = base64.b64decode(encoded)
+        source = io.BytesIO(raw)
+        out = io.BytesIO()
+        with zipfile.ZipFile(source, "r") as zin, zipfile.ZipFile(out, "w") as zout:
+            for item in zin.infolist():
+                data = zin.read(item.filename)
+                if item.filename.endswith(".json") and item.filename != "manifest.json":
+                    data += b" "
+                zout.writestr(item.filename, data)
+        before = engine.history_hash(engine.load_history())
+        result = service.restore_backup_base64(base64.b64encode(out.getvalue()).decode("ascii"))
+        self.assertFalse(result["ok"])
+        self.assertEqual(engine.history_hash(engine.load_history()), before)
+
+    def test_restore_rejects_path_traversal(self):
+        manifest = {
+            "format": service._BACKUP_FORMAT, "version": 1,
+            "file_count": 1, "total_bytes": 1,
+            "files": [{"path": "../escape.txt", "size": 1, "sha256": "x"}],
+        }
+        out = io.BytesIO()
+        with zipfile.ZipFile(out, "w") as archive:
+            archive.writestr("../escape.txt", b"x")
+            archive.writestr("manifest.json", json.dumps(manifest))
+        result = service.restore_backup_base64(base64.b64encode(out.getvalue()).decode("ascii"))
+        self.assertFalse(result["ok"])
+        self.assertFalse(os.path.exists(os.path.join(os.path.dirname(self.temp.name), "escape.txt")))
+
+
+if __name__ == "__main__":
+    unittest.main(verbosity=2)
