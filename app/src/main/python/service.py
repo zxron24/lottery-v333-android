@@ -242,12 +242,20 @@ def sync_remote_data():
     result = engine.auto_update_history(_load())
     audit = audit_predictions()
     prediction = generate_next_prediction()
+    history_audit = result.get("history_audit", {})
     return {"ok": True, "added": result["added"], "total": result["total"],
             "latest_issue": result["latest_issue"],
+            "remote_records": result.get("remote_records", 0),
+            "source": engine.AUTO_SOURCE_NAME, "source_url": result.get("source_url"),
+            "source_sha256": result.get("source_hash"),
             "conflicts": len(result.get("conflicts", [])),
+            "history_audit": history_audit,
             "audit": audit, "prediction": prediction,
-            "message": "联网同步完成：新增%s期，冲突隔离%s条；已自动核对历史预测" %
-                       (result["added"], len(result.get("conflicts", [])))}
+            "message": "联网读取成功；新增%s期；历史重叠核对%s条，号码冲突%s条；本地单边日期%s条、远程单边日期%s条（需结合数据源覆盖范围判断）" %
+                       (result["added"], history_audit.get("overlap_dates", 0),
+                        history_audit.get("number_conflict_count", 0),
+                        history_audit.get("local_only_date_count", 0),
+                        history_audit.get("remote_only_date_count", 0))}
 
 def get_model_status():
     rows = _load()
