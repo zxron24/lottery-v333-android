@@ -1,0 +1,117 @@
+# -*- coding: utf-8 -*-
+"""Regression tests for prediction issue sequencing and settlement."""
+import datetime
+import tempfile
+import unittest
+from unittest.mock import patch
+
+import lottery_v33_3 as engine
+import service
+
+
+class PredictionServiceTests(unittest.TestCase):
+    def setUp(self):
+        self.temp = tempfile.TemporaryDirectory()
+        service.initialize(self.temp.name)
+
+    def tearDown(self):
+        self.temp.cleanup()
+        service._DATA_DIR = None
+
+    def _draw(self, issue, date, special=7):
+        main = [n for n in range(1, 50) if n != special][:6]
+        return {"issue": issue, "date": date, "main": main, "special": special}
+
+    def _prediction(self, issue, date, special=7):
+        actual_zodiac = engine.zodiac_for_number(special, date)
+        zodiacs = [actual_zodiac] + [
+            z for z in engine.ZODIAC_ORDER if z != actual_zodiac
+        ][:5]
+        return {
+            "issue": issue,
+            "date": date + " 21:30:00",
+            "numbers": list(range(1, 13)),
+            "zodiacs": zodiacs,
+            "model": "test fixture",
+            "checked": False,
+            "actual_special": 1,
+            "hit": False,
+            "audit": {"checked": False},
+        }
+
+    def test_next_issue_increments_within_year(self):
+        rows = [self._draw(2026363, "2026-12-29")]
+        self.assertEqual(engine.next_issue_id(rows), 2026364)
+
+    def test_next_issue_rolls_to_001_on_new_year(self):
+        rows = [self._draw(2026365, "2026-12-31")]
+        self.assertEqual(engine.next_issue_id(rows), 2027001)
+
+    def test_next_issue_rejects_issue_date_year_mismatch(self):
+        rows = [self._draw(2026365, "2027-01-01")]
+        with self.assertRaises(ValueError):
+            engine.next_issue_id(rows)
+
+    def test_legacy_short_issue_keeps_incrementing(self):
+        rows = [self._draw(363, "2026-12-29")]
+        self.assertEqual(engine.next_issue_id(rows), 364)
+
+    def test_next_draw_date_uses_next_calendar_day_across_rollover(self):
+        rows = [self._draw(2026365, "2026-12-31")]
+        result = engine.next_draw_date(rows, 2027001)
+        self.assertEqual(result.date(), datetime.date(2027, 1, 1))
+
+    def test_audit_recalculates_all_cached_fields_and_is_idempotent(self):
+        draw = self._draw(2026364, "2026-12-30", 7)
+        engine.save_history([draw])
+        pred = self._prediction(2026364, "2026-12-30", 7)
+        engine.save_predictions([pred])
+
+        result = service.audit_predictions()
+        self.assertEqual(result["checked"], 1)
+        self.assertEqual(result["number_hit_count"], 1)
+        self.assertEqual(result["zodiac_hit_count"], 1)
+        self.assertEqual(result["latest"][0]["issue"], 2026364)
+
+        saved = engine.load_predictions()[0]
+        self.assertTrue(saved["checked"])
+        self.assertEqual(saved["actual_special"], 7)
+        self.assertTrue(saved["hit"])
+        self.assertTrue(saved["audit"]["zodiac_hit"])
+
+        second = service.audit_predictions()
+        self.assertEqual(second["checked"], 1)
+        self.assertEqual(second["updated"], 0)
+
+    def test_audit_rejects_wrong_count_duplicate_or_out_of_range_numbers(self):
+        draw = self._draw(2026364, "2026-12-30", 7)
+        engine.save_history([draw])
+        bad = self._prediction(2026364, "2026-12-30", 7)
+        bad["numbers"] = [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11]
+        engine.save_predictions([bad])
+        result = service.audit_predictions()
+        self.assertEqual(result["checked"], 0)
+        self.assertEqual(result["invalid_prediction_count"], 1)
+
+        bad["numbers"] = [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 50]
+        engine.save_predictions([bad])
+        result = service.audit_predictions()
+        self.assertEqual(result["checked"], 0)
+        self.assertEqual(result["invalid_prediction_count"], 1)
+
+    def test_audit_excludes_duplicate_forecasts_for_same_issue(self):
+        draw = self._draw(2026364, "2026-12-30", 7)
+        engine.save_history([draw])
+        first = self._prediction(2026364, "2026-12-30", 7)
+        second = self._prediction(2026364, "2026-12-30", 7)
+        second["created_at"] = "later"
+        engine.save_predictions([first, second])
+
+        result = service.audit_predictions()
+        self.assertEqual(result["checked"], 0)
+        self.assertEqual(result["duplicate_issue_count"], 1)
+        self.assertEqual(result["duplicate_issues"], [2026364])
+
+
+if __name__ == "__main__":
+    unittest.main(verbosity=2)
