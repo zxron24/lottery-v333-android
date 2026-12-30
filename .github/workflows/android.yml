@@ -80,3 +80,33 @@ jobs:
             echo "===== APP / PYTHON LOGCAT ====="
             adb logcat -d -v threadtime | grep -E "com.zxron24.lottery.v3333|Chaquopy|Python|FATAL EXCEPTION|AndroidRuntime|UnsatisfiedLinkError|ModuleNotFoundError|ImportError" | tail -n 500 || true
             ! adb logcat -d -v brief | grep -E "FATAL EXCEPTION|UnsatisfiedLinkError|ModuleNotFoundError|ImportError"
+
+      - name: Build fixed-signed release APK when keystore secrets are configured
+        id: release_signing
+        env:
+          ANDROID_KEYSTORE_BASE64: ${{ secrets.ANDROID_KEYSTORE_BASE64 }}
+          ANDROID_KEYSTORE_PASSWORD: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
+          ANDROID_KEY_ALIAS: ${{ secrets.ANDROID_KEY_ALIAS }}
+          ANDROID_KEY_PASSWORD: ${{ secrets.ANDROID_KEY_PASSWORD }}
+        run: |
+          set -eu
+          if [ -z "${ANDROID_KEYSTORE_BASE64:-}" ] || [ -z "${ANDROID_KEYSTORE_PASSWORD:-}" ] || [ -z "${ANDROID_KEY_ALIAS:-}" ] || [ -z "${ANDROID_KEY_PASSWORD:-}" ]; then
+            echo "built=false" >> "$GITHUB_OUTPUT"
+            echo "Fixed signing secrets are not configured; signed release build safely skipped."
+            exit 0
+          fi
+          KEYSTORE="$RUNNER_TEMP/lottery-v3333-release.jks"
+          printf '%s' "$ANDROID_KEYSTORE_BASE64" | base64 --decode > "$KEYSTORE"
+          test -s "$KEYSTORE"
+          keytool -list -keystore "$KEYSTORE" -storepass "$ANDROID_KEYSTORE_PASSWORD" -alias "$ANDROID_KEY_ALIAS" >/dev/null
+          export ANDROID_KEYSTORE_PATH="$KEYSTORE"
+          gradle --no-daemon --stacktrace assembleRelease
+          echo "built=true" >> "$GITHUB_OUTPUT"
+      - name: Upload fixed-signed release APK
+        if: steps.release_signing.outputs.built == 'true'
+        uses: actions/upload-artifact@v4
+        with:
+          name: lottery-v3333-android-signed-release
+          path: app/build/outputs/apk/release/app-release.apk
+          if-no-files-found: error
+          retention-days: 7
