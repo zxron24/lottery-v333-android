@@ -8,10 +8,11 @@
 2. 在 Termux 执行：
    ```sh
    pkg update
-   pkg install openjdk-17 coreutils
+   pkg install openjdk-17 coreutils curl
    ```
-3. 从本仓库下载并运行 `tools/create_android_signing_key_termux.sh`：
+3. 下载并运行本仓库的密钥生成脚本：
    ```sh
+   curl -L https://raw.githubusercontent.com/zxron24/lottery-v333-android/main/tools/create_android_signing_key_termux.sh -o create_android_signing_key_termux.sh
    bash create_android_signing_key_termux.sh
    ```
 4. 按提示输入并确认 keystore 密码与 key 密码。密码至少 6 位；建议使用密码管理器保存。
