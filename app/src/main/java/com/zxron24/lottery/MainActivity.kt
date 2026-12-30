@@ -66,20 +66,20 @@ class MainActivity : Activity() {
             val result = try {
                 service?.callAttr("sync_json")?.toString() ?: "服务未启动"
             } catch (e: Exception) {
-                "{\\"ok\\":false,\\"message\\":\\""+e.toString().replace("\\", "/")+"\\"}"
+                "联网同步异常：" + e.toString()
             }
             runOnUiThread {
-                output.text = "联网同步结果\\n$result\\n\\n数据仍保存在本应用私有目录。"
+                output.text = "联网同步结果\n$result\n\n数据仍保存在本应用私有目录。"
             }
         }.start()
     }
 
     private fun showModelStatus() {
-        output.text = "机器学习模型运行状态\\n正在训练并检查四种模型，请稍候……"
+        output.text = "机器学习模型运行状态\n正在训练并检查四种模型，请稍候……"
         Thread {
             val result = try { service?.callAttr("model_status_json")?.toString() ?: "服务未启动" }
                 catch (e: Exception) { e.toString() }
-            runOnUiThread { output.text = "机器学习模型状态\\n$result" }
+            runOnUiThread { output.text = "机器学习模型状态\n$result" }
         }.start()
     }
 
@@ -88,7 +88,7 @@ class MainActivity : Activity() {
         Thread {
             val result = try { service?.callAttr("learning_status_json")?.toString() ?: "服务未启动" }
                 catch (e: Exception) { e.toString() }
-            runOnUiThread { output.text = "机器人学习状态\\n$result\\n\\n候选权重不会未经评估和人工批准自动替换正式权重。" }
+            runOnUiThread { output.text = "机器人学习状态\n$result\n\n候选权重不会未经评估和人工批准自动替换正式权重。" }
         }.start()
     }
 
