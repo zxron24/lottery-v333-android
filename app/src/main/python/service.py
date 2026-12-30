@@ -200,3 +200,48 @@ def recent_json(limit=30): return _json_call("get_recent_records", limit)
 def validation_json(): return _json_call("validate_data")
 def statistics_json(): return _json_call("get_statistics")
 def import_json(payload, filename=""): return _json_call("import_payload", payload, filename)
+
+
+def sync_remote_data():
+    """Fetch official source and merge verified draws; never auto-create a prediction."""
+    _ready()
+    result = engine.auto_update_history(_load())
+    return {"ok": True, "added": result["added"], "total": result["total"],
+            "latest_issue": result["latest_issue"],
+            "conflicts": len(result.get("conflicts", [])),
+            "message": "联网同步完成：新增%s期，冲突隔离%s条" %
+                       (result["added"], len(result.get("conflicts", [])))}
+
+def get_model_status():
+    rows = _load()
+    if len(rows) < 70:
+        return {"ok": True, "records": len(rows), "trained": [],
+                "models": ["RandomForest", "ExtraTrees", "GradientBoosting", "LogisticRegression"],
+                "message": "历史样本不足70期，尚未运行机器学习训练"}
+    detail, message = engine.ml_component_scores(rows)
+    names = ["RandomForest", "ExtraTrees", "GradientBoosting", "LogisticRegression"]
+    return {"ok": True, "records": len(rows), "trained": list(detail.keys()),
+            "models": [{"name": n, "status": "训练成功" if n in detail else "未成功"}
+                       for n in names], "message": message}
+
+def get_learning_status():
+    _ready()
+    candidate = os.path.isfile(engine.CANDIDATE_FILE)
+    research = os.path.isfile(engine.RESEARCH_FILE)
+    evaluation_path = os.path.join(_DATA_DIR, "candidate_evaluation_v33.json")
+    evaluation = os.path.isfile(evaluation_path)
+    meta = {}
+    if os.path.isfile(engine.AUTO_META_FILE):
+        try:
+            with open(engine.AUTO_META_FILE, "r", encoding="utf-8") as f:
+                meta = json.load(f)
+        except Exception:
+            meta = {}
+    return {"ok": True, "candidate_ready": candidate, "research_report": research,
+            "candidate_evaluated": evaluation,
+            "last_sync": meta.get("synced_at"), "latest_remote_issue": meta.get("latest_issue"),
+            "message": "学习模块可用；候选权重必须经评估和人工批准才可生效"}
+
+def sync_json(): return _json_call("sync_remote_data")
+def model_status_json(): return _json_call("get_model_status")
+def learning_status_json(): return _json_call("get_learning_status")
