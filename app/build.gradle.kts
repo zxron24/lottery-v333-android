@@ -5,6 +5,20 @@ plugins {
 }
 val ciEmulatorBuild = providers.gradleProperty("ciEmulator").orNull == "true"
 
+val releaseStorePath = providers.environmentVariable("ANDROID_KEYSTORE_PATH").orNull
+val releaseStorePassword = providers.environmentVariable("ANDROID_KEYSTORE_PASSWORD").orNull
+val releaseKeyAlias = providers.environmentVariable("ANDROID_KEY_ALIAS").orNull
+val releaseKeyPassword = providers.environmentVariable("ANDROID_KEY_PASSWORD").orNull
+val hasReleaseSigning = listOf(
+    releaseStorePath, releaseStorePassword, releaseKeyAlias, releaseKeyPassword
+).all { !it.isNullOrBlank() }
+val requestedReleaseTask = gradle.startParameter.taskNames.any {
+    it.contains("release", ignoreCase = true)
+}
+if (requestedReleaseTask && !hasReleaseSigning) {
+    throw GradleException("Release APK requires the fixed signing keystore and all ANDROID_* signing environment variables.")
+}
+
 android {
     namespace = "com.zxron24.lottery"
     compileSdk = 35
@@ -14,6 +28,24 @@ android {
     }
     kotlinOptions {
         jvmTarget = "17"
+    }
+    signingConfigs {
+        if (hasReleaseSigning) {
+            create("release") {
+                storeFile = file(releaseStorePath!!)
+                storePassword = releaseStorePassword
+                keyAlias = releaseKeyAlias
+                keyPassword = releaseKeyPassword
+            }
+        }
+    }
+    buildTypes {
+        getByName("release") {
+            isMinifyEnabled = false
+            if (hasReleaseSigning) {
+                signingConfig = signingConfigs.getByName("release")
+            }
+        }
     }
     defaultConfig {
         applicationId = "com.zxron24.lottery.v3333"
