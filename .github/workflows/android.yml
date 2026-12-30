@@ -22,8 +22,10 @@ jobs:
       - uses: gradle/actions/setup-gradle@v4
         with:
           gradle-version: '8.9'
-      - name: Verify build Python
-        run: python --version
+      - name: Verify build Python and compile service
+        run: |
+          python --version
+          python -m py_compile app/src/main/python/service.py app/src/main/python/lottery_v33_3.py
       - name: Build debug APK
         run: gradle --no-daemon --stacktrace assembleDebug
       - uses: actions/upload-artifact@v4
