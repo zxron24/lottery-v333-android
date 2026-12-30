@@ -8,11 +8,31 @@ local.properties
 *.keystore
 *.apk
 
-# Local lottery data, model state, reports, and backups
+# Local lottery history, predictions, configuration, and model state
 lottery_history*.json
 prediction_records*.json
 system_config*.json
 model_weights*.json
+weights_research.json
+weights_candidate.json
+weights_official.json
+
+# Blind-test ledger and integrity sidecars
+blind_ledger*.jsonl
+blind_ledger*.head
+
+# Local sync metadata, conflict records, reports, and exports
+auto_data_source*.json
+auto_data_conflicts*.json
+auto_learning_report*.json
+bayes_research_report*.json
 model_audit_report*.json
+candidate_evaluation*.json
+backtest_diagnostic*.json
+lottery_history_export.csv
+
+# Backups, temporary writes, and logs
 lottery_backup*/
+*.bak
+*.tmp
 *.log
