@@ -58,6 +58,54 @@ def _safe_regular_file(path):
     return stat.S_ISREG(mode) and not stat.S_ISLNK(mode)
 
 
+def _validate_json_source(path, target_name):
+    """Reject malformed JSON and invalid history before a migration ZIP is created."""
+    try:
+        with open(path, "r", encoding="utf-8-sig") as stream:
+            value = json.load(stream)
+    except Exception as exc:
+        raise ValueError("旧数据文件JSON无法解析：" + os.path.basename(path)) from exc
+
+    if target_name == "lottery_history_v33.json":
+        rows = value
+        if isinstance(rows, dict):
+            rows = rows["records"] if isinstance(rows.get("records"), list) else list(rows.values())
+        if not isinstance(rows, list) or not rows:
+            raise ValueError("旧版历史开奖必须是非空记录列表")
+        seen_issues = set()
+        for index, row in enumerate(rows, 1):
+            if not isinstance(row, dict):
+                raise ValueError("历史开奖第%s条不是对象" % index)
+            try:
+                issue = int(str(row.get("issue", row.get("期号", ""))).replace("第", "").replace("期", "").strip())
+                main = row.get("main", row.get("numbers", row.get("平码", [])))
+                if isinstance(main, str):
+                    main = [x for x in main.replace("，", ",").replace(" ", ",").split(",") if x]
+                main = [int(x) for x in main]
+                special = int(row.get("special", row.get("特码")))
+            except Exception as exc:
+                raise ValueError("历史开奖第%s条字段无法解析" % index) from exc
+            all_numbers = main + [special]
+            if len(main) != 6 or any(n < 1 or n > 49 for n in all_numbers) or len(set(all_numbers)) != 7:
+                raise ValueError("历史开奖第%s条号码格式错误" % index)
+            if issue in seen_issues:
+                raise ValueError("历史开奖存在重复期号：%s" % issue)
+            seen_issues.add(issue)
+    elif target_name == "weights_official.json":
+        if not isinstance(value, dict):
+            raise ValueError("旧版正式权重文件必须是JSON对象")
+        weights = value.get("weights", value)
+        if not isinstance(weights, dict):
+            raise ValueError("旧版正式权重缺少有效weights对象")
+    elif target_name in ("prediction_records_v33.json", "system_config_v33.json",
+                         "model_audit_report_v33.json", "bayes_research_report_v33.json",
+                         "auto_learning_report_v33.json", "auto_data_source_v333.json",
+                         "auto_data_conflicts_v333.json", "weights_research.json",
+                         "weights_candidate.json", "candidate_evaluation_v33.json"):
+        if not isinstance(value, (dict, list)):
+            raise ValueError("旧数据文件JSON顶层结构不受支持：" + os.path.basename(path))
+    return value
+
 def export_pydroid_backup(source_dir, output_path):
     """Export recognized engine files; source remains untouched."""
     source_dir = os.path.abspath(source_dir)
@@ -75,6 +123,12 @@ def export_pydroid_backup(source_dir, output_path):
                 break
     if "lottery_history_v33.json" not in selected:
         raise ValueError("未找到历史开奖文件（lottery_history_v33.json / v32.json / lottery_history.json）")
+
+    # Validate critical structured files before creating an archive. Never export
+    # a migration package that would overwrite valid app data with malformed JSON.
+    for target, source_path in selected.items():
+        if target.endswith(".json"):
+            _validate_json_source(source_path, target)
 
     entries = dict(selected)
     for directory in BACKUP_DIR_ALIASES:
