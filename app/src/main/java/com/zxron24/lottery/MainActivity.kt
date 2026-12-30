@@ -1,8 +1,11 @@
 package com.zxron24.lottery
 
 import android.app.Activity
+import android.content.Intent
+import android.net.Uri
 import android.os.Bundle
 import android.graphics.Typeface
+import android.provider.OpenableColumns
 import android.view.Gravity
 import android.widget.Button
 import android.widget.LinearLayout
@@ -14,6 +17,7 @@ import com.chaquo.python.android.AndroidPlatform
 class MainActivity : Activity() {
     private lateinit var output: TextView
     private var service: com.chaquo.python.PyObject? = null
+    private val pickFileRequest = 3107
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
@@ -37,6 +41,7 @@ class MainActivity : Activity() {
             setPadding(0, 0, 0, 20)
         }
         root.addView(heading)
+        addButton(root, "导入开奖数据（CSV / JSON）") { chooseImportFile() }
         addButton(root, "数据状态") { showStatus() }
         addButton(root, "数据检查") { showValidation() }
         addButton(root, "最近开奖记录") { showRecent() }
@@ -59,6 +64,49 @@ class MainActivity : Activity() {
             setOnClickListener { action() }
         }
         parent.addView(button, LinearLayout.LayoutParams(-1, -2).apply { bottomMargin = 8 })
+    }
+
+    private fun chooseImportFile() {
+        val intent = Intent(Intent.ACTION_OPEN_DOCUMENT).apply {
+            addCategory(Intent.CATEGORY_OPENABLE)
+            type = "*/*"
+            putExtra(Intent.EXTRA_MIME_TYPES, arrayOf("text/csv", "text/comma-separated-values",
+                "application/json", "text/plain"))
+        }
+        startActivityForResult(intent, pickFileRequest)
+    }
+
+    @Deprecated("Deprecated in Android API; retained for broad device compatibility")
+    override fun onActivityResult(requestCode: Int, resultCode: Int, data: Intent?) {
+        super.onActivityResult(requestCode, resultCode, data)
+        if (requestCode != pickFileRequest || resultCode != RESULT_OK) return
+        val uri: Uri = data?.data ?: run {
+            output.text = "未取得所选文件。"
+            return
+        }
+        importSelectedFile(uri)
+    }
+
+    private fun importSelectedFile(uri: Uri) {
+        try {
+            val fileName = contentResolver.query(uri, null, null, null, null)?.use { cursor ->
+                val column = cursor.getColumnIndex(OpenableColumns.DISPLAY_NAME)
+                if (cursor.moveToFirst() && column >= 0) cursor.getString(column) else "history.csv"
+            } ?: "history.csv"
+            val bytes = contentResolver.openInputStream(uri)?.use { it.readBytes() }
+                ?: throw IllegalStateException("无法读取所选文件")
+            if (bytes.size > 10 * 1024 * 1024) {
+                output.text = "文件超过10MB，请拆分后导入。"
+                return
+            }
+            val content = String(bytes, Charsets.UTF_8)
+            output.text = "正在检查并导入：$fileName"
+            val result = service?.callAttr("import_json", content, fileName)?.toString()
+                ?: "服务未启动"
+            output.text = "开奖数据导入结果\n$result\n\n可点击“数据状态”查看导入后的总期数。"
+        } catch (e: Exception) {
+            output.text = "导入失败：\n" + e.toString() + "\n原有数据未被覆盖。"
+        }
     }
 
     private fun showStatus() {
