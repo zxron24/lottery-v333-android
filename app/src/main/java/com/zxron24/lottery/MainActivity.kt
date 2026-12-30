@@ -158,6 +158,8 @@ class MainActivity : Activity() {
                     val data = org.json.JSONObject(raw)
                     val text = StringBuilder("历史预测自动检验\n")
                     text.append("已核对：").append(data.optInt("checked")).append(" 期\n")
+                    text.append("无效预测记录：").append(data.optInt("invalid_prediction_count")).append(" 条；重复期号：")
+                        .append(data.optInt("duplicate_issue_count")).append(" 期（已排除）\n")
                     text.append("十二码命中：").append(data.optInt("number_hit_count"))
                         .append(" 期；命中率：").append(if (data.isNull("number_hit_rate")) "暂无" else data.optDouble("number_hit_rate").toString() + "%").append("\n")
                     text.append("六肖命中：").append(data.optInt("zodiac_hit_count"))
