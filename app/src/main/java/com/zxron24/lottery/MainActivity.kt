@@ -159,27 +159,27 @@ class MainActivity : Activity() {
             val missingList = data.optJSONArray("missing_issues")
             val errorList = data.optJSONArray("date_errors")
             val text = StringBuilder()
-            text.append("数据检查报告\\n")
-            text.append("历史记录：").append(data.optInt("records")).append(" 期\\n")
-            text.append("日期/期号格式错误：").append(errors).append(" 条\\n")
-            text.append("期号中间缺号：").append(missing).append(" 期\\n\\n")
-            text.append("检查口径：").append(rule).append("\\n\\n")
+            text.append("数据检查报告\n")
+            text.append("历史记录：").append(data.optInt("records")).append(" 期\n")
+            text.append("日期/期号格式错误：").append(errors).append(" 条\n")
+            text.append("期号中间缺号：").append(missing).append(" 期\n\n")
+            text.append("检查口径：").append(rule).append("\n\n")
             if (missing > 0 && missingList != null) {
-                text.append("缺号示例：\\n")
+                text.append("缺号示例：\n")
                 for (i in 0 until minOf(missingList.length(), 30)) text.append(missingList.opt(i)).append("  ")
-                text.append("\\n\\n")
+                text.append("\n\n")
             }
             if (errors > 0 && errorList != null) {
-                text.append("异常示例：\\n")
-                for (i in 0 until minOf(errorList.length(), 20)) text.append(errorList.opt(i)).append("\\n")
+                text.append("异常示例：\n")
+                for (i in 0 until minOf(errorList.length(), 20)) text.append(errorList.opt(i)).append("\n")
             }
-            text.append("\\n结论：").append(data.optString("message"))
+            text.append("\n结论：").append(data.optString("message"))
             output.text = text.toString()
         } catch (e: Exception) { output.text = "数据检查读取失败：$e" }
     }
 
     private fun showRecent() {
-        output.text = "最近开奖记录（最多30期）\\n" +
+        output.text = "最近开奖记录（最多30期）\n" +
             (service?.callAttr("recent_json", 30)?.toString() ?: "服务未启动")
     }
 
@@ -187,14 +187,14 @@ class MainActivity : Activity() {
         try {
             val data = org.json.JSONObject(service?.callAttr("statistics_json")?.toString() ?: "{}")
             val text = StringBuilder()
-            text.append("特码统计分析报告\\n")
-            text.append("样本：").append(data.optInt("records")).append(" 期\\n")
-            text.append("统计范围：").append(data.optString("scope")).append("\\n")
-            text.append(data.optString("theoretical_model")).append("\\n")
-            text.append("单号理论期望次数：").append(data.optDouble("expected_count_per_number")).append("\\n")
-            text.append("12码随机命中参考：").append(data.optDouble("random_12_pick_reference_percent")).append("%\\n\\n")
+            text.append("特码统计分析报告\n")
+            text.append("样本：").append(data.optInt("records")).append(" 期\n")
+            text.append("统计范围：").append(data.optString("scope")).append("\n")
+            text.append(data.optString("theoretical_model")).append("\n")
+            text.append("单号理论期望次数：").append(data.optDouble("expected_count_per_number")).append("\n")
+            text.append("12码随机命中参考：").append(data.optDouble("random_12_pick_reference_percent")).append("%\n\n")
             fun appendRows(title: String, key: String, mode: Int) {
-                text.append(title).append("\\n")
+                text.append(title).append("\n")
                 val arr = data.optJSONArray(key) ?: return
                 for (i in 0 until arr.length()) {
                     val item = arr.getJSONObject(i)
@@ -205,16 +205,16 @@ class MainActivity : Activity() {
                             .append(item.optDouble("difference_from_expected"))
                         1 -> text.append("遗漏 ").append(item.optInt("gap")).append(" 期")
                     }
-                    text.append("\\n")
+                    text.append("\n")
                 }
-                text.append("\\n")
+                text.append("\n")
             }
             appendRows("出现次数 TOP12（高频）", "frequency_top12", 0)
             appendRows("当前遗漏 TOP12", "omission_top12", 1)
             appendRows("出现次数 BOTTOM12（低频）", "frequency_bottom12", 0)
-            text.append("统计口径与解释：\\n")
+            text.append("统计口径与解释：\n")
             val notes = data.optJSONArray("interpretation")
-            if (notes != null) for (i in 0 until notes.length()) text.append("• ").append(notes.optString(i)).append("\\n")
+            if (notes != null) for (i in 0 until notes.length()) text.append("• ").append(notes.optString(i)).append("\n")
             output.text = text.toString()
         } catch (e: Exception) {
             output.text = "统计分析读取失败：$e"
