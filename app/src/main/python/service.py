@@ -528,7 +528,6 @@ def learning_status_json(): return _json_call("get_learning_status")
 
 
 @_synchronized
-@_synchronized
 def audit_predictions():
     """Settle one valid saved forecast per issue against verified special numbers."""
     _ready()
@@ -624,7 +623,6 @@ def audit_predictions():
         ),
     }
 
-@_synchronized
 @_synchronized
 def generate_next_prediction():
     """Create the next forecast once and verify that it was persisted."""
