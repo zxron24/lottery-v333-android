@@ -49,6 +49,27 @@ class BackupRestoreTests(unittest.TestCase):
         with open(engine.WEIGHTS_FILE, "r", encoding="utf-8") as stream:
             self.assertEqual(json.load(stream), {"official": "keep"})
 
+    def test_streamed_file_export_round_trip(self):
+        engine.save_history([self._row()])
+        with tempfile.TemporaryDirectory() as export_dir:
+            backup_path = os.path.join(export_dir, "streamed-backup.zip")
+            exported = service.export_backup_file(backup_path)
+            self.assertTrue(exported["ok"], exported)
+            self.assertGreater(exported["bytes"], 0)
+            self.assertTrue(zipfile.is_zipfile(backup_path))
+
+            engine.save_history([self._row(2026003)])
+            restored = service.restore_backup_file(backup_path)
+            self.assertTrue(restored["ok"], restored)
+            self.assertEqual([row["issue"] for row in engine.load_history()], [2026001])
+
+    def test_streamed_file_export_rejects_destination_inside_data_directory(self):
+        engine.save_history([self._row()])
+        backup_path = os.path.join(self.temp.name, "unsafe-backup.zip")
+        with self.assertRaisesRegex(ValueError, "应用数据目录之外"):
+            service.export_backup_file(backup_path)
+        self.assertFalse(os.path.exists(backup_path))
+
     def test_restore_from_private_file_round_trip(self):
         engine.save_history([self._row()])
         encoded = service.export_backup_base64()
