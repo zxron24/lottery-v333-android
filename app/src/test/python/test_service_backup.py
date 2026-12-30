@@ -112,5 +112,34 @@ class BackupRestoreTests(unittest.TestCase):
         self.assertFalse(os.path.exists(os.path.join(os.path.dirname(self.temp.name), "escape.txt")))
 
 
+    def test_restore_rejects_manifest_over_5mb_before_parsing(self):
+        out = io.BytesIO()
+        with zipfile.ZipFile(out, "w", compression=zipfile.ZIP_STORED) as archive:
+            archive.writestr("manifest.json", b" " * (5 * 1024 * 1024 + 1))
+        result = service.restore_backup_base64(base64.b64encode(out.getvalue()).decode("ascii"))
+        self.assertFalse(result["ok"])
+        self.assertIn("清单超过5MB限制", result["message"])
+
+    def test_restore_rejects_manifest_compression_ratio_over_200(self):
+        manifest = {
+            "format": service._BACKUP_FORMAT,
+            "version": 1,
+            "file_count": 0,
+            "total_bytes": 0,
+            "files": [],
+            "padding": "0" * 250000,
+        }
+        out = io.BytesIO()
+        with zipfile.ZipFile(out, "w", compression=zipfile.ZIP_DEFLATED) as archive:
+            archive.writestr("manifest.json", json.dumps(manifest).encode("utf-8"))
+        with zipfile.ZipFile(io.BytesIO(out.getvalue()), "r") as archive:
+            info = archive.getinfo("manifest.json")
+            self.assertLess(info.file_size, 5 * 1024 * 1024)
+            self.assertGreater(info.file_size, info.compress_size * 200)
+        result = service.restore_backup_base64(base64.b64encode(out.getvalue()).decode("ascii"))
+        self.assertFalse(result["ok"])
+        self.assertIn("清单压缩比异常", result["message"])
+
+
 if __name__ == "__main__":
     unittest.main(verbosity=2)
