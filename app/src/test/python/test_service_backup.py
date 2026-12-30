@@ -49,6 +49,26 @@ class BackupRestoreTests(unittest.TestCase):
         with open(engine.WEIGHTS_FILE, "r", encoding="utf-8") as stream:
             self.assertEqual(json.load(stream), {"official": "keep"})
 
+    def test_restore_from_private_file_round_trip(self):
+        engine.save_history([self._row()])
+        encoded = service.export_backup_base64()
+        backup_path = os.path.join(self.temp.name, "restore-source.zip")
+        with open(backup_path, "wb") as stream:
+            stream.write(base64.b64decode(encoded))
+        engine.save_history([self._row(2026003)])
+
+        restored = service.restore_backup_file(backup_path)
+        self.assertTrue(restored["ok"], restored)
+        self.assertEqual([row["issue"] for row in engine.load_history()], [2026001])
+
+    def test_restore_from_private_file_rejects_oversized_archive(self):
+        backup_path = os.path.join(self.temp.name, "oversized.zip")
+        with open(backup_path, "wb") as stream:
+            stream.truncate(service._BACKUP_MAX_BYTES + 1)
+        result = service.restore_backup_file(backup_path)
+        self.assertFalse(result["ok"])
+        self.assertIn("超过100MB限制", result["message"])
+
     def test_restore_rejects_tampered_payload_without_mutating_existing_data(self):
         engine.save_history([self._row()])
         encoded = service.export_backup_base64()
