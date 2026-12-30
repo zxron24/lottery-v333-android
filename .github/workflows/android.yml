@@ -80,6 +80,49 @@ jobs:
             adb shell uiautomator dump /sdcard/window.xml >/tmp/uiautomator.txt 2>&1 || true
             adb pull /sdcard/window.xml /tmp/lottery-window.xml >/dev/null 2>&1 || true
             echo "Emulator package installed, MainActivity foreground, screenshot captured; UI hierarchy capture is best-effort."
+      - name: Check whether the fixed release keystore is configured
+        id: signing_status
+        env:
+          ANDROID_KEYSTORE_BASE64: ${{ secrets.ANDROID_KEYSTORE_BASE64 }}
+          ANDROID_KEYSTORE_PASSWORD: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
+          ANDROID_KEY_ALIAS: ${{ secrets.ANDROID_KEY_ALIAS }}
+          ANDROID_KEY_PASSWORD: ${{ secrets.ANDROID_KEY_PASSWORD }}
+        run: |
+          if [ -n "${ANDROID_KEYSTORE_BASE64:-}" ] && [ -n "${ANDROID_KEYSTORE_PASSWORD:-}" ] && [ -n "${ANDROID_KEY_ALIAS:-}" ] && [ -n "${ANDROID_KEY_PASSWORD:-}" ]; then
+            echo "configured=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "configured=false" >> "$GITHUB_OUTPUT"
+          fi
+      - name: Verify release signing configuration with temporary CI key
+        if: steps.signing_status.outputs.configured == 'false'
+        run: |
+          set -euo pipefail
+          KEYSTORE="$RUNNER_TEMP/lottery-ci-smoke-test.jks"
+          keytool -genkeypair -noprompt -v             -keystore "$KEYSTORE"             -storepass "ci-only-store-password"             -keypass "ci-only-key-password"             -alias "ci-smoke-test"             -dname "CN=CI Smoke Test, OU=Build Validation, O=OpenAI Test, L=NA, ST=NA, C=US"             -keyalg RSA -keysize 2048 -validity 2
+          ANDROID_KEYSTORE_PATH="$KEYSTORE"           ANDROID_KEYSTORE_PASSWORD="ci-only-store-password"           ANDROID_KEY_ALIAS="ci-smoke-test"           ANDROID_KEY_PASSWORD="ci-only-key-password"             gradle --no-daemon --stacktrace assembleRelease
+          echo "Release signing configuration passed with a disposable CI-only key; no APK will be published."
+      - name: Build fixed-signed release APK
+        if: steps.signing_status.outputs.configured == 'true'
+        env:
+          ANDROID_KEYSTORE_BASE64: ${{ secrets.ANDROID_KEYSTORE_BASE64 }}
+          ANDROID_KEYSTORE_PASSWORD: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
+          ANDROID_KEY_ALIAS: ${{ secrets.ANDROID_KEY_ALIAS }}
+          ANDROID_KEY_PASSWORD: ${{ secrets.ANDROID_KEY_PASSWORD }}
+        run: |
+          set -euo pipefail
+          KEYSTORE="$RUNNER_TEMP/lottery-v3333-release.jks"
+          printf '%s' "$ANDROID_KEYSTORE_BASE64" | base64 --decode > "$KEYSTORE"
+          chmod 600 "$KEYSTORE"
+          keytool -list -keystore "$KEYSTORE" -storepass "$ANDROID_KEYSTORE_PASSWORD" -alias "$ANDROID_KEY_ALIAS" >/dev/null
+          ANDROID_KEYSTORE_PATH="$KEYSTORE"           ANDROID_KEYSTORE_PASSWORD="$ANDROID_KEYSTORE_PASSWORD"           ANDROID_KEY_ALIAS="$ANDROID_KEY_ALIAS"           ANDROID_KEY_PASSWORD="$ANDROID_KEY_PASSWORD"             gradle --no-daemon --stacktrace assembleRelease
+      - name: Upload fixed-signed release APK
+        if: steps.signing_status.outputs.configured == 'true'
+        uses: actions/upload-artifact@v4
+        with:
+          name: lottery-v3333-android-signed-release
+          path: app/build/outputs/apk/release/app-release.apk
+          if-no-files-found: error
+          retention-days: 30
       - name: Upload emulator screenshot
         if: always()
         uses: actions/upload-artifact@v4
