@@ -73,25 +73,27 @@ class BackupRestoreTests(unittest.TestCase):
             with open(os.path.join(source_dir, "unrelated-private.txt"), "w") as f:
                 f.write("must not be exported")
 
-            archive_path = os.path.join(self.temp.name, "pydroid-migration.zip")
-            exported = legacy_migration.export_pydroid_backup(source_dir, archive_path)
-            self.assertTrue(exported["ok"])
-            self.assertGreaterEqual(exported["file_count"], 6)
-            with zipfile.ZipFile(archive_path, "r") as archive:
-                names = set(archive.namelist())
-            self.assertIn("lottery_history_v33.json", names)
-            self.assertIn("prediction_records_v33.json", names)
-            self.assertIn("blind_ledger.jsonl", names)
-            self.assertIn("lottery_backup_v32/snapshot.json", names)
-            self.assertNotIn("unrelated-private.txt", names)
+            with tempfile.TemporaryDirectory() as archive_dir:
+                archive_path = os.path.join(archive_dir, "pydroid-migration.zip")
+                exported = legacy_migration.export_pydroid_backup(source_dir, archive_path)
+                self.assertTrue(exported["ok"])
+                self.assertGreaterEqual(exported["file_count"], 6)
+                with zipfile.ZipFile(archive_path, "r") as archive:
+                    names = set(archive.namelist())
+                self.assertIn("lottery_history_v33.json", names)
+                self.assertIn("prediction_records_v33.json", names)
+                self.assertIn("blind_ledger.jsonl", names)
+                self.assertIn("lottery_backup_v32/snapshot.json", names)
+                self.assertNotIn("unrelated-private.txt", names)
 
-            restored = service.restore_backup_file(archive_path)
-            self.assertTrue(restored["ok"], restored)
-            self.assertEqual([row["issue"] for row in engine.load_history()], [2026001])
-            self.assertEqual(len(engine.load_predictions()), 1)
-            with open(engine.LEDGER, encoding="utf-8") as f:
-                self.assertIn('"issue":2026001', f.read())
-            self.assertEqual(open(os.path.join(source_dir, "lottery_history_v32.json"), "rb").read(), history)
+                restored = service.restore_backup_file(archive_path)
+                self.assertTrue(restored["ok"], restored)
+                self.assertEqual([row["issue"] for row in engine.load_history()], [2026001])
+                self.assertEqual(len(engine.load_predictions()), 1)
+                with open(engine.LEDGER, encoding="utf-8") as f:
+                    self.assertIn('"issue":2026001', f.read())
+                with open(os.path.join(source_dir, "lottery_history_v32.json"), "rb") as f:
+                    self.assertEqual(f.read(), history)
 
     def test_pydroid_migration_requires_history_and_never_overwrites_source(self):
         with tempfile.TemporaryDirectory() as source_dir:
