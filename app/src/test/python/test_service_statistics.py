@@ -60,19 +60,26 @@ class StatisticsServiceTests(unittest.TestCase):
             self.assertAlmostEqual(item["expected_count"], 2478 / 49, places=2)
 
     def test_current_omission_is_counted_backwards_from_latest_special(self):
-        rows = self._rows(4)
-        specials = [1, 2, 1, 3]
+        # Include every number once, then append 1, 2, 3. The API returns only
+        # the 12 largest gaps, so recently drawn numbers need not appear.
+        rows = self._rows(52)
+        specials = list(range(1, 50)) + [1, 2, 3]
         for row, special in zip(rows, specials):
             row["special"] = special
-            row["main"] = [n for n in range(4, 50) if n != special][:6]
+            row["main"] = [n for n in range(1, 50) if n != special][:6]
         engine.save_history(rows)
 
         result = service.get_statistics()
         gaps = {x["number"]: x["gap"] for x in result["omission_top12"]}
-        self.assertEqual(gaps[1], 1)
-        self.assertEqual(gaps[2], 2)
-        self.assertEqual(gaps[3], 0)
-        self.assertEqual(gaps[4], 4)
+        self.assertEqual(gaps[49], 48)
+        self.assertEqual(gaps[48], 47)
+        self.assertNotIn(3, gaps)
+        self.assertEqual(len(result["omission_top12"]), 12)
+        self.assertEqual(
+            result["omission_top12"],
+            sorted(result["omission_top12"],
+                   key=lambda x: (-x["gap"], x["number"]))
+        )
 
     def test_empty_history_returns_zeroed_statistics(self):
         engine.save_history([])
