@@ -9,10 +9,21 @@ import os
 import shutil
 import stat
 import tempfile
+import threading
 import zipfile
+from functools import wraps
 import lottery_v33_3 as engine
 
 _DATA_DIR = None
+_DATA_LOCK = threading.RLock()
+
+
+def _synchronized(function):
+    @wraps(function)
+    def wrapped(*args, **kwargs):
+        with _DATA_LOCK:
+            return function(*args, **kwargs)
+    return wrapped
 
 def initialize(data_dir):
     """Bind every runtime artifact to Android's app-private files directory."""
@@ -47,6 +58,7 @@ def _load():
     _ready()
     return engine.load_history()
 
+@_synchronized
 def get_status():
     _ready()
     try:
@@ -58,6 +70,7 @@ def get_status():
         return {"ok": False, "version": "V3.3.3", "records": 0,
                 "latest_issue": None, "message": str(exc)}
 
+@_synchronized
 def get_recent_records(limit=30):
     rows = _load()
     count = max(1, min(200, int(limit)))
@@ -65,6 +78,7 @@ def get_recent_records(limit=30):
              "main": [int(n) for n in r["main"]], "special": int(r["special"])}
             for r in rows[-count:]][::-1]
 
+@_synchronized
 def validate_data():
     """Validate dates and issue sequences within each YYYYNNN year; never compare raw 7-digit IDs."""
     try:
@@ -99,6 +113,7 @@ def validate_data():
                 "missing_issue_count": 0, "date_errors": [str(exc)],
                 "date_error_count": 1, "message": str(exc)}
 
+@_synchronized
 def get_statistics():
     rows = _load()
     specials = [int(r["special"]) for r in rows]
@@ -191,6 +206,7 @@ def _parse_import_payload(payload, filename):
         raise ValueError("单次最多导入20000期")
     return [_canonical_import_row(row, i) for i, row in enumerate(source_rows, 1)]
 
+@_synchronized
 def import_payload(payload, filename=""):
     """Validate all rows first, then merge atomically without overwriting conflicts."""
     _ready()
@@ -233,6 +249,7 @@ _BACKUP_FORMAT = "lottery-v3333-full-backup"
 _BACKUP_MAX_BYTES = 100 * 1024 * 1024
 
 
+@_synchronized
 def export_backup_base64():
     """Export all app-private regular files with a SHA-256 manifest."""
     _ready()
@@ -277,6 +294,7 @@ def export_backup_base64():
     return base64.b64encode(raw).decode("ascii")
 
 
+@_synchronized
 def restore_backup_base64(encoded):
     """Verify the entire archive before replacing files; roll back on write failure."""
     _ready()
@@ -396,6 +414,7 @@ def statistics_json(): return _json_call("get_statistics")
 def import_json(payload, filename=""): return _json_call("import_payload", payload, filename)
 
 
+@_synchronized
 def sync_remote_data():
     """Fetch official source and merge verified draws; never auto-create a prediction."""
     _ready()
@@ -417,6 +436,7 @@ def sync_remote_data():
                         history_audit.get("local_only_date_count", 0),
                         history_audit.get("remote_only_date_count", 0))}
 
+@_synchronized
 def get_model_status():
     rows = _load()
     if len(rows) < 70:
@@ -429,6 +449,7 @@ def get_model_status():
             "models": [{"name": n, "status": "训练成功" if n in detail else "未成功"}
                        for n in names], "message": message}
 
+@_synchronized
 def get_learning_status():
     _ready()
     candidate = os.path.isfile(engine.CANDIDATE_FILE)
@@ -452,6 +473,7 @@ def model_status_json(): return _json_call("get_model_status")
 def learning_status_json(): return _json_call("get_learning_status")
 
 
+@_synchronized
 def audit_predictions():
     """Settle one valid saved forecast per issue against verified special numbers."""
     _ready()
@@ -547,6 +569,7 @@ def audit_predictions():
         ),
     }
 
+@_synchronized
 def generate_next_prediction():
     """Create the next forecast once and verify that it was persisted."""
     _ready()
