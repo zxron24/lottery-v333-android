@@ -66,6 +66,37 @@ class BackupRestoreTests(unittest.TestCase):
         self.assertFalse(result["ok"])
         self.assertEqual(engine.history_hash(engine.load_history()), before)
 
+    def test_restore_rejects_tampered_manifest_metadata_without_mutating_data(self):
+        engine.save_history([self._row()])
+        encoded = service.export_backup_base64()
+        original = base64.b64decode(encoded)
+        before = engine.history_hash(engine.load_history())
+
+        def rewrite(change):
+            source = io.BytesIO(original)
+            output = io.BytesIO()
+            with zipfile.ZipFile(source, "r") as zin:
+                items = [(item.filename, zin.read(item.filename)) for item in zin.infolist()]
+            manifest = json.loads(next(data for name, data in items if name == "manifest.json"))
+            change(manifest)
+            with zipfile.ZipFile(output, "w", compression=zipfile.ZIP_DEFLATED) as zout:
+                for name, data in items:
+                    zout.writestr(name, json.dumps(manifest).encode("utf-8")
+                                  if name == "manifest.json" else data)
+            return base64.b64encode(output.getvalue()).decode("ascii")
+
+        mutations = [
+            lambda m: m.update(file_count=m["file_count"] + 1),
+            lambda m: m.update(total_bytes=m["total_bytes"] + 1),
+            lambda m: m["files"][0].update(size=True),
+            lambda m: m["files"][0].update(sha256="g" * 64),
+        ]
+        for mutate in mutations:
+            with self.subTest(mutation=mutate):
+                result = service.restore_backup_base64(rewrite(mutate))
+                self.assertFalse(result["ok"], result)
+                self.assertEqual(engine.history_hash(engine.load_history()), before)
+
     def test_restore_rejects_path_traversal(self):
         manifest = {
             "format": service._BACKUP_FORMAT, "version": 1,
