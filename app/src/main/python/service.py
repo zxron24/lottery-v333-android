@@ -334,7 +334,8 @@ def restore_backup_base64(encoded):
                         raise ValueError("备份清单格式错误")
                     manifest = json.loads(archive.read(info).decode("utf-8"))
                     continue
-                if (not name or name.startswith("/") or "\\\\" in name
+                if (not name or name.startswith("/") or "\\" in name or "\x00" in name
+                        or ":" in name.split("/")[0]
                         or any(part in ("", ".", "..") for part in name.split("/"))
                         or name.startswith(".lottery_restore_")):
                     raise ValueError("备份包含不安全路径")
@@ -351,7 +352,8 @@ def restore_backup_base64(encoded):
                 if extracted_total > _BACKUP_MAX_BYTES:
                     raise ValueError("备份解压后超过100MB限制")
                 entries[name] = info
-            if not isinstance(manifest, dict) or manifest.get("format") != _BACKUP_FORMAT or manifest.get("version") != 1:
+            if (not isinstance(manifest, dict) or manifest.get("format") != _BACKUP_FORMAT
+                    or type(manifest.get("version")) is not int or manifest.get("version") != 1):
                 raise ValueError("备份版本或格式不受支持")
             declared = manifest.get("files")
             file_count = manifest.get("file_count")
