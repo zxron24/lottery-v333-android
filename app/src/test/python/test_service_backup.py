@@ -95,6 +95,28 @@ class BackupRestoreTests(unittest.TestCase):
                 with open(os.path.join(source_dir, "lottery_history_v32.json"), "rb") as f:
                     self.assertEqual(f.read(), history)
 
+    def test_pydroid_v32_official_weights_alias_is_preserved_exactly(self):
+        with tempfile.TemporaryDirectory() as source_dir:
+            with open(os.path.join(source_dir, "lottery_history_v32.json"), "w", encoding="utf-8") as f:
+                json.dump([self._row()], f)
+            original_weights = {
+                "weights": {"bayes": 0.4, "recent": 0.2, "markov": 0.1, "ml": 0.3},
+                "approved_at": "legacy-v32",
+            }
+            with open(os.path.join(source_dir, "model_weights_v32.json"), "w", encoding="utf-8") as f:
+                json.dump(original_weights, f)
+            with tempfile.TemporaryDirectory() as archive_dir:
+                archive_path = os.path.join(archive_dir, "v32-weights.zip")
+                legacy_migration.export_pydroid_backup(source_dir, archive_path)
+                with zipfile.ZipFile(archive_path, "r") as archive:
+                    self.assertIn("weights_official.json", archive.namelist())
+                    migrated = json.loads(archive.read("weights_official.json").decode("utf-8"))
+                self.assertEqual(migrated, original_weights)
+                restored = service.restore_backup_file(archive_path)
+                self.assertTrue(restored["ok"], restored)
+                with open(engine.WEIGHTS_FILE, "r", encoding="utf-8") as f:
+                    self.assertEqual(json.load(f), original_weights)
+
     def test_pydroid_migration_requires_history_and_never_overwrites_source(self):
         with tempfile.TemporaryDirectory() as source_dir:
             output_path = os.path.join(self.temp.name, "migration.zip")
