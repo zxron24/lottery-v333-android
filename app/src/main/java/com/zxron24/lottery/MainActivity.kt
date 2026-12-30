@@ -45,6 +45,8 @@ class MainActivity : Activity() {
         addButton(root, "立即联网同步开奖") { syncRemote() }
         addButton(root, "机器学习模型状态") { showModelStatus() }
         addButton(root, "机器人学习状态") { showLearningStatus() }
+        addButton(root, "自动检验上期预测") { showPredictionAudit() }
+        addButton(root, "生成下一期六肖十二码") { showNextPrediction() }
         addButton(root, "数据状态") { showStatus() }
         addButton(root, "数据检查") { showValidation() }
         addButton(root, "最近开奖记录") { showRecent() }
@@ -143,6 +145,63 @@ class MainActivity : Activity() {
         } catch (e: Exception) {
             output.text = "导入失败：\n" + e.toString() + "\n原有数据未被覆盖。"
         }
+    }
+
+
+    private fun showPredictionAudit() {
+        output.text = "正在核对已开奖期的历史预测……"
+        Thread {
+            val raw = try { service?.callAttr("audit_predictions_json")?.toString() ?: "{}" }
+                catch (e: Exception) { "{}" }
+            runOnUiThread {
+                try {
+                    val data = org.json.JSONObject(raw)
+                    val text = StringBuilder("历史预测自动检验\n")
+                    text.append("已核对：").append(data.optInt("checked")).append(" 期\n")
+                    text.append("十二码命中：").append(data.optInt("number_hit_count"))
+                        .append(" 期；命中率：").append(if (data.isNull("number_hit_rate")) "暂无" else data.optDouble("number_hit_rate").toString() + "%").append("\n")
+                    text.append("六肖命中：").append(data.optInt("zodiac_hit_count"))
+                        .append(" 期；命中率：").append(if (data.isNull("zodiac_hit_rate")) "暂无" else data.optDouble("zodiac_hit_rate").toString() + "%").append("\n\n")
+                    text.append(data.optString("message")).append("\n\n最近核对记录：\n")
+                    val arr = data.optJSONArray("latest")
+                    if (arr != null) for (i in 0 until arr.length()) {
+                        val item = arr.getJSONObject(i)
+                        text.append("第").append(item.optLong("issue")).append("期：特码 ")
+                            .append(item.optInt("actual_special")).append("；十二码命中 ")
+                            .append(if (item.optBoolean("number_hit")) "是" else "否")
+                            .append("；六肖命中 ").append(if (item.optBoolean("zodiac_hit")) "是" else "否").append("\n")
+                    }
+                    text.append("\n说明：十二码只按特码核对；六肖按特码对应生肖核对。")
+                    output.text = text.toString()
+                } catch (e: Exception) { output.text = "预测检验读取失败：$e\n$raw" }
+            }
+        }.start()
+    }
+
+    private fun showNextPrediction() {
+        output.text = "正在计算下一期六肖十二码，请稍候……"
+        Thread {
+            val raw = try { service?.callAttr("prediction_json")?.toString() ?: "{}" }
+                catch (e: Exception) { "{}" }
+            runOnUiThread {
+                try {
+                    val data = org.json.JSONObject(raw)
+                    val text = StringBuilder("下一期预测候选\n")
+                    text.append("目标期号：").append(data.optLong("issue")).append("\n")
+                    text.append("预计开奖：").append(data.optString("date")).append("\n\n")
+                    text.append("十二码：")
+                    val nums = data.optJSONArray("numbers")
+                    if (nums != null) for (i in 0 until nums.length()) text.append(String.format(java.util.Locale.US, "%02d ", nums.optInt(i)))
+                    text.append("\n\n六肖：")
+                    val zs = data.optJSONArray("zodiacs")
+                    if (zs != null) for (i in 0 until zs.length()) text.append(zs.optString(i)).append("、")
+                    text.append("\n\n模型：").append(data.optString("model"))
+                    text.append("\n\n").append(data.optString("message"))
+                    text.append("\n注意：这是统计模型候选，不代表中奖保证。")
+                    output.text = text.toString()
+                } catch (e: Exception) { output.text = "预测生成失败：$e\n$raw" }
+            }
+        }.start()
     }
 
     private fun showStatus() {
