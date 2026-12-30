@@ -293,97 +293,96 @@ def learning_status_json(): return _json_call("get_learning_status")
 
 
 def audit_predictions():
-    """Settle saved forecasts against verified draws, without trusting cached hit flags."""
+    """Settle one valid saved forecast per issue against verified special numbers."""
     _ready()
     rows = _load()
-    by_issue = {int(row['issue']): row for row in rows}
+    by_issue = {int(row["issue"]): row for row in rows}
     predictions = engine.load_predictions()
-    changed, results = 0, []
+    matched = {}
+    invalid_count = 0
     for pred in predictions:
+        if not isinstance(pred, dict):
+            invalid_count += 1
+            continue
         issue = engine.pred_issue(pred)
-        if issue is None or issue not in by_issue:
+        if issue is None:
+            invalid_count += 1
             continue
+        if issue in by_issue:
+            matched.setdefault(issue, []).append(pred)
+
+    duplicate_issues = sorted(issue for issue, items in matched.items() if len(items) > 1)
+    changed = 0
+    results = []
+    zodiac_set = set(engine.ZODIAC_ORDER)
+    for issue in sorted(matched):
+        items = matched[issue]
+        if len(items) != 1:
+            continue
+        pred = items[0]
+        numbers = pred.get("numbers", pred.get("12码"))
+        zodiacs = pred.get("zodiacs", pred.get("6特肖"))
+        valid_numbers = (
+            isinstance(numbers, list) and len(numbers) == 12
+            and all(type(n) is int and 1 <= n <= 49 for n in numbers)
+            and len(set(numbers)) == 12
+        )
+        valid_zodiacs = (
+            isinstance(zodiacs, list) and len(zodiacs) == 6
+            and all(isinstance(z, str) and z in zodiac_set for z in zodiacs)
+            and len(set(zodiacs)) == 6
+        )
+        if not valid_numbers or not valid_zodiacs:
+            invalid_count += 1
+            continue
+
         actual = by_issue[issue]
-        numbers = pred.get('numbers', pred.get('12码', []))
-        zodiacs = pred.get('zodiacs', pred.get('6特肖', []))
-        if not isinstance(numbers, list) or not numbers:
-            continue
-        hits = sorted(set(int(n) for n in numbers) & {int(actual['special'])})
-        actual_zodiac = engine.zodiac_for_number(int(actual['special']), actual.get('date'))
-        zodiac_hit = actual_zodiac in zodiacs if isinstance(zodiacs, list) else False
-        audit = {'checked': True, 'actual_special': int(actual['special']),
-                 'number_hit': bool(hits), 'hit_numbers': hits,
-                 'actual_zodiac': actual_zodiac, 'zodiac_hit': bool(zodiac_hit)}
-        if pred.get('audit') != audit:
-            pred['audit'] = audit
-            pred['checked'] = True
-            pred['actual_special'] = int(actual['special'])
-            pred['hit'] = bool(hits)
-            changed += 1
-        results.append({'issue': issue, 'actual_special': int(actual['special']),
-                        'hit_numbers': hits, 'number_hit': bool(hits),
-                        'predicted_zodiacs': zodiacs, 'actual_zodiac': actual_zodiac,
-                        'zodiac_hit': bool(zodiac_hit)})
+        actual_special = int(actual["special"])
+        hits = [actual_special] if actual_special in numbers else []
+        actual_zodiac = engine.zodiac_for_number(actual_special, actual.get("date"))
+        zodiac_hit = actual_zodiac in zodiacs
+        audit = {
+            "checked": True, "actual_special": actual_special,
+            "number_hit": bool(hits), "hit_numbers": hits,
+            "actual_zodiac": actual_zodiac, "zodiac_hit": bool(zodiac_hit),
+        }
+        expected_fields = {
+            "audit": audit, "checked": True,
+            "actual_special": actual_special, "hit": bool(hits),
+        }
+        for key, value in expected_fields.items():
+            if pred.get(key) != value:
+                pred[key] = value
+                changed += 1
+        results.append({
+            "issue": issue, "actual_special": actual_special,
+            "hit_numbers": hits, "number_hit": bool(hits),
+            "predicted_zodiacs": zodiacs, "actual_zodiac": actual_zodiac,
+            "zodiac_hit": bool(zodiac_hit),
+        })
+
     if changed:
         engine.save_predictions(predictions)
+    results.sort(key=lambda item: item["issue"], reverse=True)
     total = len(results)
-    nh = sum(1 for x in results if x['number_hit'])
-    zh = sum(1 for x in results if x['zodiac_hit'])
-    return {'ok': True, 'checked': total, 'updated': changed,
-            'number_hit_count': nh, 'number_hit_rate': round(nh / total * 100, 2) if total else None,
-            'zodiac_hit_count': zh, 'zodiac_hit_rate': round(zh / total * 100, 2) if total else None,
-            'latest': results[-10:],
-            'message': '已按真实开奖核对历史预测' if total else '尚无可核对的已开奖预测'}
-
-def generate_next_prediction():
-    """Create the next forecast once; distinguish a new record from an existing one."""
-    _ready()
-    rows = _load()
-    if not rows:
-        return {'ok': False, 'generated': False, 'message': '没有历史开奖数据，不能生成预测'}
-    try:
-        active, _ = engine.experiment()
-    except Exception as exc:
-        return {'ok': False, 'generated': False,
-                'message': '盲测台账检查异常，已停止生成预测：' + str(exc)}
-    if active:
-        return {'ok': False, 'generated': False,
-                'message': '检测到进行中的盲测；为保护盲测记录，普通预测暂不自动生成'}
-
-    target_issue = max(int(row['issue']) for row in rows) + 1
-    saved = engine.load_predictions()
-    existing = next((p for p in reversed(saved)
-                     if engine.pred_issue(p) == target_issue), None)
-    if existing is not None:
-        return {'ok': True, 'generated': False, 'existing': True,
-                'issue': engine.pred_issue(existing), 'date': existing.get('date'),
-                'numbers': existing.get('numbers', existing.get('12码', [])),
-                'zodiacs': existing.get('zodiacs', existing.get('6特肖', [])),
-                'model': existing.get('model'),
-                'message': '下一期已有预测记录，本次保留原记录，没有重新生成或覆盖'}
-
-    import contextlib, io
-    buffer = io.StringIO()
-    with contextlib.redirect_stdout(buffer):
-        rec = engine.make_auto_prediction(rows)
-    if not rec:
-        return {'ok': True, 'generated': False, 'existing': False,
-                'message': '当前不在下一期开奖预测窗口，未生成过期预测'}
-    if not isinstance(rec, dict) or engine.pred_issue(rec) != target_issue:
-        return {'ok': False, 'generated': False,
-                'message': '预测引擎返回记录格式或目标期号异常，未确认生成成功'}
-
-    saved_after = engine.load_predictions()
-    persisted = any(engine.pred_issue(p) == target_issue for p in saved_after)
-    if not persisted:
-        return {'ok': False, 'generated': False,
-                'message': '预测引擎返回了结果，但本地预测记录未确认保存成功'}
-    return {'ok': True, 'generated': True, 'existing': False,
-            'issue': target_issue, 'date': rec.get('date'),
-            'numbers': rec.get('numbers', rec.get('12码', [])),
-            'zodiacs': rec.get('zodiacs', rec.get('6特肖', [])),
-            'model': rec.get('model'),
-            'message': '已生成并确认保存下一期六肖十二码'}
+    number_hits = sum(1 for item in results if item["number_hit"])
+    zodiac_hits = sum(1 for item in results if item["zodiac_hit"])
+    return {
+        "ok": True, "checked": total, "updated": changed,
+        "invalid_prediction_count": invalid_count,
+        "duplicate_issue_count": len(duplicate_issues),
+        "duplicate_issues": duplicate_issues,
+        "number_hit_count": number_hits,
+        "number_hit_rate": round(number_hits / total * 100, 2) if total else None,
+        "zodiac_hit_count": zodiac_hits,
+        "zodiac_hit_rate": round(zodiac_hits / total * 100, 2) if total else None,
+        "latest": results[:10],
+        "message": (
+            "已按真实开奖核对有效预测；无效记录%s条，重复期号%s期已排除"
+            % (invalid_count, len(duplicate_issues))
+            if total else "尚无可核对的有效已开奖预测"
+        ),
+    }
 
 def prediction_json(): return _json_call('generate_next_prediction')
 def audit_predictions_json(): return _json_call('audit_predictions')
