@@ -326,16 +326,9 @@ def restore_backup_file(path):
 def _restore_backup_source(source):
     """Verify the entire archive before replacing files; roll back on write failure."""
     _ready()
-staging = None
+    staging = None
     replaced = []
     try:
-        encoded = str(encoded or "")
-        if not encoded or len(encoded) > (_BACKUP_MAX_BYTES * 4 // 3 + 16):
-            raise ValueError("备份文件为空或超过100MB限制")
-        raw = base64.b64decode(encoded, validate=True)
-        if len(raw) > _BACKUP_MAX_BYTES:
-            raise ValueError("备份文件超过100MB限制")
-        source = io.BytesIO(raw)
         if not zipfile.is_zipfile(source):
             raise ValueError("文件不是有效的ZIP备份")
         source.seek(0)
