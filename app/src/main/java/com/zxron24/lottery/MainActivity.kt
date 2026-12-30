@@ -1,9 +1,11 @@
 package com.zxron24.lottery
 
 import android.app.Activity
+import android.app.AlertDialog
 import android.content.Intent
 import android.net.Uri
 import android.os.Bundle
+import android.util.Base64
 import android.graphics.Typeface
 import android.provider.OpenableColumns
 import android.view.Gravity
@@ -18,6 +20,7 @@ class MainActivity : Activity() {
     private lateinit var output: TextView
     private var service: com.chaquo.python.PyObject? = null
     private val pickFileRequest = 3107
+    private val createBackupRequest = 3108
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
@@ -42,6 +45,8 @@ class MainActivity : Activity() {
         }
         root.addView(heading)
         addButton(root, "导入开奖数据（CSV / JSON）") { chooseImportFile() }
+        addButton(root, "导出完整数据备份") { createBackupFile() }
+        addButton(root, "恢复完整数据备份") { chooseRestoreBackupFile() }
         addButton(root, "立即联网同步开奖") { syncRemote() }
         addButton(root, "机器学习模型状态") { showModelStatus() }
         addButton(root, "机器人学习状态") { showLearningStatus() }
@@ -109,7 +114,7 @@ class MainActivity : Activity() {
             addCategory(Intent.CATEGORY_OPENABLE)
             type = "*/*"
             putExtra(Intent.EXTRA_MIME_TYPES, arrayOf("text/csv", "text/comma-separated-values",
-                "application/json", "text/plain"))
+                "application/json", "text/plain", "application/zip", "application/x-zip-compressed"))
         }
         startActivityForResult(intent, pickFileRequest)
     }
@@ -117,12 +122,83 @@ class MainActivity : Activity() {
     @Deprecated("Deprecated in Android API; retained for broad device compatibility")
     override fun onActivityResult(requestCode: Int, resultCode: Int, data: Intent?) {
         super.onActivityResult(requestCode, resultCode, data)
-        if (requestCode != pickFileRequest || resultCode != RESULT_OK) return
+        if (resultCode != RESULT_OK) return
         val uri: Uri = data?.data ?: run {
             output.text = "未取得所选文件。"
             return
         }
-        importSelectedFile(uri)
+        when (requestCode) {
+            pickFileRequest -> importSelectedFile(uri)
+            createBackupRequest -> saveBackupToUri(uri)
+        }
+    }
+
+    private fun createBackupFile() {
+        val intent = Intent(Intent.ACTION_CREATE_DOCUMENT).apply {
+            addCategory(Intent.CATEGORY_OPENABLE)
+            type = "application/zip"
+            putExtra(Intent.EXTRA_TITLE, "lottery-v3333-full-backup.zip")
+        }
+        startActivityForResult(intent, createBackupRequest)
+    }
+
+    private fun saveBackupToUri(uri: Uri) {
+        output.text = "正在生成完整数据备份，请稍候……"
+        Thread {
+            val message = try {
+                val encoded = service?.callAttr("export_backup_base64")?.toString()
+                    ?: throw IllegalStateException("备份服务未启动")
+                val bytes = Base64.decode(encoded, Base64.DEFAULT)
+                contentResolver.openOutputStream(uri)?.use { it.write(bytes) }
+                    ?: throw IllegalStateException("无法写入所选备份位置")
+                "完整备份导出成功：${bytes.size} 字节。请妥善保存备份文件。"
+            } catch (e: Exception) {
+                "备份导出失败：${e}"
+            }
+            runOnUiThread { output.text = message }
+        }.start()
+    }
+
+    private fun chooseRestoreBackupFile() {
+        val intent = Intent(Intent.ACTION_OPEN_DOCUMENT).apply {
+            addCategory(Intent.CATEGORY_OPENABLE)
+            type = "application/zip"
+        }
+        startActivityForResult(intent, pickFileRequest)
+    }
+
+    private fun restoreBackupFile(uri: Uri) {
+        AlertDialog.Builder(this)
+            .setTitle("确认恢复完整备份")
+            .setMessage("恢复会覆盖备份中包含的本地文件。建议先导出当前备份。是否继续？")
+            .setNegativeButton("取消", null)
+            .setPositiveButton("恢复") { _, _ -> performBackupRestore(uri) }
+            .show()
+    }
+
+    private fun performBackupRestore(uri: Uri) {
+        output.text = "正在验证并恢复备份，请勿关闭应用……"
+        Thread {
+            val message = try {
+                val bytes = contentResolver.openInputStream(uri)?.use { it.readBytes() }
+                    ?: throw IllegalStateException("无法读取备份文件")
+                if (bytes.size > 100 * 1024 * 1024) {
+                    throw IllegalArgumentException("备份文件超过100MB限制")
+                }
+                val encoded = Base64.encodeToString(bytes, Base64.NO_WRAP)
+                val raw = service?.callAttr("restore_backup_json", encoded)?.toString()
+                    ?: throw IllegalStateException("恢复服务未启动")
+                val result = org.json.JSONObject(raw)
+                if (result.optBoolean("ok")) {
+                    "完整备份恢复成功：${result.optInt("restored_files")} 个文件。请检查数据状态。"
+                } else {
+                    "备份恢复失败：${result.optString("message")}"
+                }
+            } catch (e: Exception) {
+                "备份恢复失败：${e}。原有数据已尽力保护。"
+            }
+            runOnUiThread { output.text = message }
+        }.start()
     }
 
     private fun importSelectedFile(uri: Uri) {
@@ -135,6 +211,10 @@ class MainActivity : Activity() {
                 ?: throw IllegalStateException("无法读取所选文件")
             if (bytes.size > 10 * 1024 * 1024) {
                 output.text = "文件超过10MB，请拆分后导入。"
+                return
+            }
+            if (fileName.lowercase().endsWith(".zip")) {
+                restoreBackupFile(uri)
                 return
             }
             val content = String(bytes, Charsets.UTF_8)
