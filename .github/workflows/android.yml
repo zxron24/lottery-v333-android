@@ -64,12 +64,12 @@ jobs:
           script: |
             set -eu
             adb install -r app/build/outputs/apk/debug/app-debug.apk
-            adb shell am start -n com.zxron24.lottery/.MainActivity
+            adb shell am start -n com.zxron24.lottery.v3333/com.zxron24.lottery.MainActivity
             sleep 25
             echo "===== PACKAGE STATE ====="
             adb shell pm list packages | grep -F "com.zxron24.lottery"
             echo "===== ACTIVITY / PROCESS STATE ====="
-            adb shell dumpsys activity activities | grep -E "topResumedActivity|com.zxron24.lottery/.MainActivity"
+            adb shell dumpsys activity activities | grep -E "topResumedActivity|com.zxron24.lottery.v3333/com.zxron24.lottery.MainActivity"
             echo "===== UI HIERARCHY ====="
             adb shell uiautomator dump /sdcard/window.xml
             adb pull /sdcard/window.xml /tmp/lottery-window.xml
@@ -78,5 +78,5 @@ jobs:
             echo "===== CRASH BUFFER ====="
             adb logcat -b crash -d -v threadtime
             echo "===== APP / PYTHON LOGCAT ====="
-            adb logcat -d -v threadtime | grep -E "com.zxron24.lottery|Chaquopy|Python|FATAL EXCEPTION|AndroidRuntime|UnsatisfiedLinkError|ModuleNotFoundError|ImportError" | tail -n 500 || true
+            adb logcat -d -v threadtime | grep -E "com.zxron24.lottery.v3333|Chaquopy|Python|FATAL EXCEPTION|AndroidRuntime|UnsatisfiedLinkError|ModuleNotFoundError|ImportError" | tail -n 500 || true
             ! adb logcat -d -v brief | grep -E "FATAL EXCEPTION|UnsatisfiedLinkError|ModuleNotFoundError|ImportError"
