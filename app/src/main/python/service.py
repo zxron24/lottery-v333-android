@@ -547,6 +547,80 @@ def audit_predictions():
         ),
     }
 
+def generate_next_prediction():
+    """Create the next forecast once and verify that it was persisted."""
+    _ready()
+    rows = _load()
+    if not rows:
+        return {"ok": False, "generated": False,
+                "message": "没有历史开奖数据，不能生成预测"}
+    try:
+        active, _ = engine.experiment()
+    except Exception as exc:
+        return {"ok": False, "generated": False,
+                "message": "盲测台账检查异常，已停止生成预测：" + str(exc)}
+    if active:
+        return {"ok": False, "generated": False,
+                "message": "检测到进行中的盲测；为保护盲测记录，普通预测暂不自动生成"}
+
+    target_issue = engine.next_issue_id(rows)
+    saved = engine.load_predictions()
+    existing = next((p for p in reversed(saved)
+                     if engine.pred_issue(p) == target_issue), None)
+    if existing is not None:
+        return {
+            "ok": True, "generated": False, "existing": True,
+            "issue": engine.pred_issue(existing), "date": existing.get("date"),
+            "numbers": existing.get("numbers", existing.get("12码", [])),
+            "zodiacs": existing.get("zodiacs", existing.get("6特肖", [])),
+            "model": existing.get("model"),
+            "message": "下一期已有预测记录，本次保留原记录，没有重新生成或覆盖",
+        }
+
+    import contextlib
+    import io as _io
+    captured = _io.StringIO()
+    try:
+        with contextlib.redirect_stdout(captured):
+            rec = engine.make_auto_prediction(rows)
+    except Exception as exc:
+        return {"ok": False, "generated": False,
+                "message": "预测引擎运行失败：" + str(exc)}
+    if not rec:
+        return {"ok": True, "generated": False, "existing": False,
+                "message": "当前不在下一期开奖预测窗口，未生成过期预测"}
+    if not isinstance(rec, dict) or engine.pred_issue(rec) != target_issue:
+        return {"ok": False, "generated": False,
+                "message": "预测引擎返回记录格式或目标期号异常，未确认生成成功"}
+
+    numbers = rec.get("numbers", rec.get("12码", []))
+    zodiacs = rec.get("zodiacs", rec.get("6特肖", []))
+    valid_numbers = (
+        isinstance(numbers, list) and len(numbers) == 12
+        and all(type(n) is int and 1 <= n <= 49 for n in numbers)
+        and len(set(numbers)) == 12
+    )
+    valid_zodiacs = (
+        isinstance(zodiacs, list) and len(zodiacs) == 6
+        and all(isinstance(z, str) and z in engine.ZODIAC_ORDER for z in zodiacs)
+        and len(set(zodiacs)) == 6
+    )
+    if not valid_numbers or not valid_zodiacs:
+        return {"ok": False, "generated": False,
+                "message": "预测引擎返回的六肖十二码格式不合格，停止确认"}
+    saved_after = engine.load_predictions()
+    persisted = any(engine.pred_issue(p) == target_issue for p in saved_after)
+    if not persisted:
+        return {"ok": False, "generated": False,
+                "message": "预测引擎返回了结果，但本地预测记录未确认保存成功"}
+    return {
+        "ok": True, "generated": True, "existing": False,
+        "issue": target_issue, "date": rec.get("date"),
+        "numbers": numbers, "zodiacs": zodiacs, "model": rec.get("model"),
+        "message": "已生成并确认保存下一期六肖十二码",
+    }
+
+
 def prediction_json(): return _json_call('generate_next_prediction')
 def audit_predictions_json(): return _json_call('audit_predictions')
 
