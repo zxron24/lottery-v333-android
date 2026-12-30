@@ -60,17 +60,34 @@ def get_recent_records(limit=30):
             for r in rows[-count:]][::-1]
 
 def validate_data():
+    """Validate dates and issue sequences within each YYYYNNN year; never compare raw 7-digit IDs."""
     try:
         rows = _load()
+        by_year = {}
+        format_errors = []
+        for row in rows:
+            issue = int(row["issue"])
+            date = engine.parse_date(row.get("date"))
+            if issue >= 1000000:
+                year, seq = divmod(issue, 1000)
+                by_year.setdefault(year, set()).add(seq)
+                if date and date.year != year:
+                    format_errors.append("%s期号年份与开奖日期年份不一致" % issue)
+            else:
+                # Legacy short issue IDs cannot safely be compared with YYYYNNN sequences.
+                continue
         missing = []
-        if rows:
-            present = {r["issue"] for r in rows}
-            missing = [n for n in range(min(present), max(present) + 1) if n not in present]
+        for year, seqs in sorted(by_year.items()):
+            if seqs:
+                missing.extend(year * 1000 + n for n in range(min(seqs), max(seqs) + 1)
+                               if n not in seqs)
         date_errors = engine.check_dates(rows)
-        return {"ok": not date_errors, "records": len(rows),
+        errors = date_errors + format_errors
+        return {"ok": not errors, "records": len(rows),
                 "missing_issues": missing[:100], "missing_issue_count": len(missing),
-                "date_errors": date_errors[:100], "date_error_count": len(date_errors),
-                "message": "数据检查通过" if not date_errors else "发现日期问题，请检查"}
+                "date_errors": errors[:100], "date_error_count": len(errors),
+                "checked_rule": "按年份拆分YYYYNNN期号，只检查该年已有记录范围内的中间缺号；不把跨年数字差当作缺期",
+                "message": ("数据检查完成：未发现日期/期号格式错误" if not errors else "发现日期或期号异常，请核对原始开奖来源")}
     except Exception as exc:
         return {"ok": False, "records": 0, "missing_issues": [],
                 "missing_issue_count": 0, "date_errors": [str(exc)],
@@ -79,6 +96,7 @@ def validate_data():
 def get_statistics():
     rows = _load()
     specials = [int(r["special"]) for r in rows]
+    total = len(specials)
     counts = {n: specials.count(n) for n in range(1, 50)}
     gaps = {}
     for n in range(1, 50):
@@ -88,13 +106,29 @@ def get_statistics():
                 break
             gap += 1
         gaps[n] = gap
-    return {"records": len(rows),
-            "frequency_top12": [{"number": n, "count": counts[n],
-                                 "percent": round(counts[n] / max(1, len(specials)) * 100, 2)}
-                                for n in sorted(range(1, 50), key=lambda x: (-counts[x], x))[:12]],
-            "omission_top12": [{"number": n, "gap": gaps[n]}
-                               for n in sorted(gaps, key=lambda x: (-gaps[x], x))[:12]],
-            "random_12_pick_reference_percent": round(engine.RANDOM_BASE * 100, 2)}
+    expected = total / 49.0 if total else 0.0
+    freq = [{"number": n, "count": counts[n],
+             "percent": round(counts[n] / max(1, total) * 100, 2),
+             "expected_count": round(expected, 2),
+             "difference_from_expected": round(counts[n] - expected, 2)}
+            for n in range(1, 50)]
+    top = sorted(freq, key=lambda x: (-x["count"], x["number"]))[:12]
+    cold = sorted(freq, key=lambda x: (x["count"], x["number"]))[:12]
+    omission = [{"number": n, "gap": gaps[n]} for n in
+                sorted(gaps, key=lambda x: (-gaps[x], x))[:12]]
+    return {"records": total, "scope": "仅统计每期开奖的特码；不包含6个平码",
+            "theoretical_model": "假设49个特码等概率，单个号码理论概率为1/49=2.04%",
+            "expected_count_per_number": round(expected, 2),
+            "frequency_top12": top, "frequency_bottom12": cold,
+            "omission_top12": omission,
+            "random_12_pick_reference_percent": round(engine.RANDOM_BASE * 100, 2),
+            "interpretation": [
+                "出现次数=该号码作为特码出现的历史次数；频率%=次数÷样本期数。",
+                "理论期望次数=样本期数÷49；差值为实际次数减理论期望，不是预测分数。",
+                "当前遗漏=从最新一期往回数，该号码连续多少期没有作为特码出现；刚开出则为0。",
+                "频率高低和当前遗漏只描述历史，不代表下一期更容易或更不容易开出。",
+                "12码随机参考约24.49%，仅用于比较随机选12个号码命中特码的理论基准。"
+            ]}
 
 def _canonical_import_row(item, index):
     if not isinstance(item, dict):
