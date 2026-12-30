@@ -3,6 +3,8 @@ plugins {
     id("org.jetbrains.kotlin.android")
     id("com.chaquo.python")
 }
+val ciEmulatorBuild = providers.gradleProperty("ciEmulator").orNull == "true"
+
 android {
     namespace = "com.zxron24.lottery"
     compileSdk = 35
@@ -19,7 +21,7 @@ android {
         targetSdk = 35
         versionCode = 1
         versionName = "3.3.3"
-        ndk { abiFilters += listOf("arm64-v8a") }
+        ndk { abiFilters += if (ciEmulatorBuild) listOf("arm64-v8a", "x86_64") else listOf("arm64-v8a") }
     }
 }
 chaquopy {
