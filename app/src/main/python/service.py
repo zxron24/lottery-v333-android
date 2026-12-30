@@ -1,5 +1,7 @@
 # -*- coding: utf-8 -*-
-"""Android-facing, read-only service layer for the V3.3.3 engine."""
+"""Android-facing service layer for the V3.3.3 engine."""
+import csv
+import io
 import json
 import os
 import lottery_v33_3 as engine
@@ -12,10 +14,9 @@ def initialize(data_dir):
     path = os.path.abspath(str(data_dir))
     os.makedirs(path, exist_ok=True)
     engine.set_dir(path)
-    # Rebind all V3.3.3 runtime paths, including paths omitted by legacy set_dir().
     join = lambda name: os.path.join(path, name)
     engine.BASE_DIR = path
-    # Preserve the engine migration rule: prefer legacy V3.2 history when present.
+    # Preserve the engine's legacy V3.2 history migration path.
     engine.HISTORY_FILE = join("lottery_history_v33.json")
     engine.PRED_FILE = join("prediction_records_v33.json")
     engine.CONFIG_FILE = join("system_config_v33.json")
@@ -95,6 +96,99 @@ def get_statistics():
                                for n in sorted(gaps, key=lambda x: (-gaps[x], x))[:12]],
             "random_12_pick_reference_percent": round(engine.RANDOM_BASE * 100, 2)}
 
+def _canonical_import_row(item, index):
+    if not isinstance(item, dict):
+        raise ValueError("第%s行不是有效记录" % index)
+    # Accept the engine's native JSON keys and common CSV/Chinese headings.
+    src = {str(k).strip().lower().replace(" ", ""): v for k, v in item.items()}
+    def pick(*keys):
+        for key in keys:
+            k = key.lower().replace(" ", "")
+            if k in src and src[k] not in (None, ""):
+                return src[k]
+        return None
+    issue = pick("issue", "期号", "开奖期号")
+    date = pick("date", "开奖日期", "日期")
+    special = pick("special", "特码", "特别号码")
+    main = pick("main", "numbers", "平码", "正码")
+    if main is None:
+        main = [pick("main%s" % n, "平码%s" % n, "正码%s" % n) for n in range(1, 7)]
+    if any(x is None for x in main) if isinstance(main, (list, tuple)) else False:
+        raise ValueError("第%s行缺少6个平码" % index)
+    normalized = engine.normalize_record({"issue": issue, "date": date,
+                                          "main": main, "special": special})
+    if normalized is None:
+        raise ValueError("第%s行期号或号码无法解析" % index)
+    if not engine.parse_date(normalized.get("date")):
+        raise ValueError("第%s行开奖日期格式错误或缺失" % index)
+    engine.validate_record(normalized)
+    return normalized
+
+def _parse_import_payload(payload, filename):
+    text = str(payload)
+    if not text.strip():
+        raise ValueError("文件内容为空")
+    if len(text.encode("utf-8")) > 10 * 1024 * 1024:
+        raise ValueError("文件超过10MB，请拆分后导入")
+    name = str(filename or "").lower()
+    if name.endswith(".json") or text.lstrip().startswith(("[", "{")):
+        raw = json.loads(text)
+        if isinstance(raw, dict):
+            raw = raw.get("records", raw.get("data", raw))
+            if isinstance(raw, dict):
+                raw = list(raw.values())
+        if not isinstance(raw, list):
+            raise ValueError("JSON必须是记录数组，或包含records/data数组")
+        source_rows = raw
+    else:
+        reader = csv.DictReader(io.StringIO(text.lstrip("\ufeff")))
+        if not reader.fieldnames:
+            raise ValueError("CSV缺少表头")
+        source_rows = list(reader)
+    if not source_rows:
+        raise ValueError("文件中没有可导入的记录")
+    if len(source_rows) > 20000:
+        raise ValueError("单次最多导入20000期")
+    return [_canonical_import_row(row, i) for i, row in enumerate(source_rows, 1)]
+
+def import_payload(payload, filename=""):
+    """Validate all rows first, then merge atomically without overwriting conflicts."""
+    _ready()
+    try:
+        incoming = _parse_import_payload(payload, filename)
+        incoming.sort(key=lambda r: r["issue"])
+        incoming_issues = [r["issue"] for r in incoming]
+        if len(incoming_issues) != len(set(incoming_issues)):
+            raise ValueError("导入文件内部存在重复期号，已取消整批导入")
+        existing = _load()
+        merged = {int(r["issue"]): dict(r) for r in existing}
+        added = 0
+        skipped = 0
+        for row in incoming:
+            issue = int(row["issue"])
+            if issue in merged:
+                old = merged[issue]
+                same = (old["main"] == row["main"] and int(old["special"]) == int(row["special"])
+                        and str(old.get("date", "")) == str(row.get("date", "")))
+                if not same:
+                    raise ValueError("第%s期与本地记录冲突；未写入任何新数据" % issue)
+                skipped += 1
+            else:
+                merged[issue] = row
+                added += 1
+        result = sorted(merged.values(), key=lambda r: r["issue"])
+        date_errors = engine.check_dates(result)
+        if date_errors:
+            raise ValueError("合并后日期检查未通过：" + "；".join(date_errors[:5]) + "；整批未写入")
+        if added:
+            engine.save_history(result)
+        return {"ok": True, "added": added, "skipped": skipped,
+                "total": len(result), "latest_issue": result[-1]["issue"] if result else None,
+                "message": "导入完成：新增%s期，重复跳过%s期" % (added, skipped)}
+    except Exception as exc:
+        return {"ok": False, "added": 0, "skipped": 0,
+                "message": str(exc) + "；原有历史数据未被覆盖"}
+
 def _json_call(method, *args):
     try:
         return json.dumps(globals()[method](*args), ensure_ascii=False)
@@ -105,3 +199,4 @@ def status_json(): return _json_call("get_status")
 def recent_json(limit=30): return _json_call("get_recent_records", limit)
 def validation_json(): return _json_call("validate_data")
 def statistics_json(): return _json_call("get_statistics")
+def import_json(payload, filename=""): return _json_call("import_payload", payload, filename)
