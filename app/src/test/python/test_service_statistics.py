@@ -40,10 +40,6 @@ class StatisticsServiceTests(unittest.TestCase):
         result = service.get_statistics()
 
         self.assertEqual(result["records"], 2478)
-        self.assertEqual(sum(x["count"] for x in result["frequency_top12"]
-                             + result["frequency_bottom12"]), 
-                         sum(x["count"] for x in result["frequency_top12"]
-                             + result["frequency_bottom12"]))
         all_counts = {n: 0 for n in range(1, 50)}
         for row in rows:
             all_counts[row["special"]] += 1
@@ -54,8 +50,10 @@ class StatisticsServiceTests(unittest.TestCase):
         # frequency population, with deterministic number-order tie breaking.
         top = result["frequency_top12"]
         bottom = result["frequency_bottom12"]
-        self.assertEqual(top, sorted(top, key=lambda x: (-x["count"], x["number"])))
-        self.assertEqual(bottom, sorted(bottom, key=lambda x: (x["count"], x["number"])))
+        expected_top = sorted(range(1, 50), key=lambda n: (-all_counts[n], n))[:12]
+        expected_bottom = sorted(range(1, 50), key=lambda n: (all_counts[n], n))[:12]
+        self.assertEqual([x["number"] for x in top], expected_top)
+        self.assertEqual([x["number"] for x in bottom], expected_bottom)
         for item in top + bottom:
             self.assertEqual(item["count"], all_counts[item["number"]])
             self.assertAlmostEqual(item["percent"], item["count"] / 2478 * 100, places=2)
