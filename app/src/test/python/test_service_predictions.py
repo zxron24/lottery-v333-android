@@ -58,7 +58,7 @@ class PredictionServiceTests(unittest.TestCase):
 
     def test_next_draw_date_uses_next_calendar_day_across_rollover(self):
         rows = [self._draw(2026365, "2026-12-31")]
-        result = engine.next_draw_date(rows, 2027001)
+        result = engine.scheduled_draw(rows)
         self.assertEqual(result.date(), datetime.date(2027, 1, 1))
 
     def test_audit_recalculates_all_cached_fields_and_is_idempotent(self):
