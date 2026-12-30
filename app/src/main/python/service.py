@@ -339,8 +339,14 @@ def restore_backup_base64(encoded):
                         or name.startswith(".lottery_restore_")):
                     raise ValueError("备份包含不安全路径")
                 mode = (info.external_attr >> 16) & 0xFFFF
-                if stat.S_ISLNK(mode) or info.is_dir():
+                if stat.S_ISLNK(mode) or info.is_dir() or (stat.S_IFMT(mode) not in (0, stat.S_IFREG)):
                     raise ValueError("备份不允许目录链接或特殊文件")
+                if info.flag_bits & 0x1:
+                    raise ValueError("不支持加密备份条目")
+                if info.file_size > _BACKUP_MAX_BYTES:
+                    raise ValueError("单个备份文件超过100MB限制")
+                if info.file_size and (info.compress_size == 0 or info.file_size > max(1, info.compress_size) * 200):
+                    raise ValueError("备份压缩比异常，疑似压缩炸弹")
                 extracted_total += info.file_size
                 if extracted_total > _BACKUP_MAX_BYTES:
                     raise ValueError("备份解压后超过100MB限制")
@@ -348,25 +354,50 @@ def restore_backup_base64(encoded):
             if not isinstance(manifest, dict) or manifest.get("format") != _BACKUP_FORMAT or manifest.get("version") != 1:
                 raise ValueError("备份版本或格式不受支持")
             declared = manifest.get("files")
-            if not isinstance(declared, list) or len(declared) != len(entries):
-                raise ValueError("备份清单与文件数量不一致")
+            file_count = manifest.get("file_count")
+            total_bytes = manifest.get("total_bytes")
+            if (not isinstance(declared, list)
+                    or type(file_count) is not int or file_count != len(entries)
+                    or type(total_bytes) is not int or total_bytes != extracted_total
+                    or len(declared) != len(entries)):
+                raise ValueError("备份清单文件数量或总字节数不一致")
             declared_paths = set()
+            declared_total = 0
             for item in declared:
                 if not isinstance(item, dict):
                     raise ValueError("备份清单项目格式错误")
                 name = item.get("path")
-                if not isinstance(name, str) or name in declared_paths or name not in entries:
-                    raise ValueError("备份清单路径重复或缺失")
+                size = item.get("size")
+                digest = item.get("sha256")
+                if (not isinstance(name, str) or name in declared_paths or name not in entries
+                        or name.startswith("/") or "\\" in name or "\x00" in name
+                        or ":" in name.split("/")[0]
+                        or any(part in ("", ".", "..") for part in name.split("/"))):
+                    raise ValueError("备份清单路径重复、非法或缺失")
+                if type(size) is not int or size < 0:
+                    raise ValueError("备份清单文件大小格式错误")
+                if (not isinstance(digest, str) or len(digest) != 64
+                        or any(ch not in "0123456789abcdef" for ch in digest)):
+                    raise ValueError("备份清单SHA-256格式错误")
                 declared_paths.add(name)
+                declared_total += size
                 payload = archive.read(entries[name])
-                if len(payload) != item.get("size") or hashlib.sha256(payload).hexdigest() != item.get("sha256"):
+                if len(payload) != size or hashlib.sha256(payload).hexdigest() != digest:
                     raise ValueError("备份校验失败：" + name)
                 target = os.path.join(stage_files, *name.split("/"))
                 os.makedirs(os.path.dirname(target), exist_ok=True)
                 with open(target, "wb") as stream:
                     stream.write(payload)
-            if declared_paths != set(entries):
-                raise ValueError("备份清单未覆盖全部文件")
+            if declared_paths != set(entries) or declared_total != extracted_total:
+                raise ValueError("备份清单未覆盖全部文件或总大小不一致")
+
+        # Reject file/parent collisions before modifying live data.
+        for name in entries:
+            parent = os.path.dirname(name)
+            while parent:
+                if parent in entries:
+                    raise ValueError("备份路径存在文件与目录冲突")
+                parent = os.path.dirname(parent)
 
         # Only after every entry is verified do we begin replacing app data.
         for name in sorted(entries):
@@ -374,13 +405,25 @@ def restore_backup_base64(encoded):
             destination = os.path.join(_DATA_DIR, *name.split("/"))
             if os.path.commonpath([_DATA_DIR, os.path.abspath(destination)]) != _DATA_DIR:
                 raise ValueError("备份目标路径越界")
+            relative_parent = os.path.dirname(name)
+            current = _DATA_DIR
+            if relative_parent:
+                for part in relative_parent.split("/"):
+                    current = os.path.join(current, part)
+                    if os.path.islink(current):
+                        raise ValueError("恢复目标路径包含符号链接")
+                    if os.path.exists(current) and not os.path.isdir(current):
+                        raise ValueError("恢复目标父路径不是目录")
             os.makedirs(os.path.dirname(destination), exist_ok=True)
+            if os.path.islink(destination) or (os.path.exists(destination) and not os.path.isfile(destination)):
+                raise ValueError("恢复目标不是普通文件")
             existed = os.path.isfile(destination)
             old_path = os.path.join(rollback_dir, *name.split("/"))
             if existed:
                 os.makedirs(os.path.dirname(old_path), exist_ok=True)
-                shutil.copy2(destination, old_path)
             replaced.append((destination, old_path if existed else None))
+            if existed:
+                os.replace(destination, old_path)
             os.replace(staged_path, destination)
         return {"ok": True, "restored_files": len(entries),
                 "restored_bytes": extracted_total,
@@ -390,7 +433,7 @@ def restore_backup_base64(encoded):
             try:
                 if old_path and os.path.isfile(old_path):
                     os.makedirs(os.path.dirname(destination), exist_ok=True)
-                    shutil.copy2(old_path, destination)
+                    os.replace(old_path, destination)
                 elif os.path.isfile(destination):
                     os.remove(destination)
             except Exception:
