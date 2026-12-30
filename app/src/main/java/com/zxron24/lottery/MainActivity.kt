@@ -2,25 +2,89 @@ package com.zxron24.lottery
 
 import android.app.Activity
 import android.os.Bundle
+import android.graphics.Typeface
+import android.view.Gravity
+import android.widget.Button
+import android.widget.LinearLayout
+import android.widget.ScrollView
 import android.widget.TextView
-import com.chaquo.python.android.AndroidPlatform
 import com.chaquo.python.Python
+import com.chaquo.python.android.AndroidPlatform
 
 class MainActivity : Activity() {
+    private lateinit var output: TextView
+    private var service: com.chaquo.python.PyObject? = null
+
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
-        val status = TextView(this).apply {
-            text = "正在检查 Android Python 环境…"
-            textSize = 18f
-            setPadding(32, 48, 32, 32)
-        }
-        setContentView(status)
         try {
             if (!Python.isStarted()) Python.start(AndroidPlatform(this))
-            val result = Python.getInstance().getModule("smoke").callAttr("run").toString()
-            status.text = result
+            service = Python.getInstance().getModule("service")
+            service?.callAttr("initialize", filesDir.absolutePath)
         } catch (e: Exception) {
-            status.text = "Python 环境检查失败：\n" + e.toString()
+            showFatalError(e)
+            return
         }
+
+        val root = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            setPadding(24, 28, 24, 24)
+        }
+        val heading = TextView(this).apply {
+            text = "澳门六合彩智能分析系统\nV3.3.3 Android版"
+            textSize = 22f
+            typeface = Typeface.DEFAULT_BOLD
+            setPadding(0, 0, 0, 20)
+        }
+        root.addView(heading)
+        addButton(root, "数据状态") { showStatus() }
+        addButton(root, "数据检查") { showValidation() }
+        addButton(root, "最近开奖记录") { showRecent() }
+        addButton(root, "统计分析") { showStatistics() }
+        output = TextView(this).apply {
+            textSize = 15f
+            setTextIsSelectable(true)
+            setPadding(0, 16, 0, 18)
+        }
+        root.addView(output)
+        setContentView(ScrollView(this).apply { addView(root) })
+        showStatus()
+    }
+
+    private fun addButton(parent: LinearLayout, label: String, action: () -> Unit) {
+        val button = Button(this).apply {
+            text = label
+            isAllCaps = false
+            gravity = Gravity.CENTER
+            setOnClickListener { action() }
+        }
+        parent.addView(button, LinearLayout.LayoutParams(-1, -2).apply { bottomMargin = 8 })
+    }
+
+    private fun showStatus() {
+        output.text = "数据状态\n" + (service?.callAttr("status_json")?.toString() ?: "服务未启动") +
+            "\n\n数据保存在本应用私有目录，不会上传到公开仓库。"
+    }
+
+    private fun showValidation() {
+        output.text = "数据检查\n" + (service?.callAttr("validation_json")?.toString() ?: "服务未启动")
+    }
+
+    private fun showRecent() {
+        output.text = "最近开奖记录（最多30期）\n" +
+            (service?.callAttr("recent_json", 30)?.toString() ?: "服务未启动")
+    }
+
+    private fun showStatistics() {
+        output.text = "统计分析\n" + (service?.callAttr("statistics_json")?.toString() ?: "服务未启动")
+    }
+
+    private fun showFatalError(error: Exception) {
+        val message = TextView(this).apply {
+            text = "应用初始化失败：\n" + error.toString()
+            textSize = 16f
+            setPadding(24, 32, 24, 24)
+        }
+        setContentView(ScrollView(this).apply { addView(message) })
     }
 }
