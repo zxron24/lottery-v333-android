@@ -312,7 +312,7 @@ def audit_predictions():
             matched.setdefault(issue, []).append(pred)
 
     duplicate_issues = sorted(issue for issue, items in matched.items() if len(items) > 1)
-    changed = 0
+    updated_records = 0
     results = []
     zodiac_set = set(engine.ZODIAC_ORDER)
     for issue in sorted(matched):
@@ -350,10 +350,13 @@ def audit_predictions():
             "audit": audit, "checked": True,
             "actual_special": actual_special, "hit": bool(hits),
         }
+        record_changed = False
         for key, value in expected_fields.items():
             if pred.get(key) != value:
                 pred[key] = value
-                changed += 1
+                record_changed = True
+        if record_changed:
+            updated_records += 1
         results.append({
             "issue": issue, "actual_special": actual_special,
             "hit_numbers": hits, "number_hit": bool(hits),
@@ -361,14 +364,14 @@ def audit_predictions():
             "zodiac_hit": bool(zodiac_hit),
         })
 
-    if changed:
+    if updated_records:
         engine.save_predictions(predictions)
     results.sort(key=lambda item: item["issue"], reverse=True)
     total = len(results)
     number_hits = sum(1 for item in results if item["number_hit"])
     zodiac_hits = sum(1 for item in results if item["zodiac_hit"])
     return {
-        "ok": True, "checked": total, "updated": changed,
+        "ok": True, "checked": total, "updated": updated_records,
         "invalid_prediction_count": invalid_count,
         "duplicate_issue_count": len(duplicate_issues),
         "duplicate_issues": duplicate_issues,
