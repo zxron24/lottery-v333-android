@@ -16,7 +16,7 @@ android {
         jvmTarget = "17"
     }
     defaultConfig {
-        applicationId = "com.zxron24.lottery"
+        applicationId = "com.zxron24.lottery.v3333"
         minSdk = 24
         targetSdk = 35
         versionCode = 1
