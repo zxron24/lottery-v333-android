@@ -1,7 +1,27 @@
-# Lottery V3.3.3 Android shell
+# 澳门六合彩 V3.3.3 Android
 
-Android packaging scaffold for the existing V3.3.3 Python engine.
+这是面向公开发布的 Android 工程。当前版本用于验证 Android、Chaquopy 与 Python 运行环境；**尚未集成 V3.3.3 完整业务引擎**，不能视为正式功能版。
 
-The repository is currently public, so the original lottery engine source and all user data are intentionally not included yet. A safe build scaffold will be used to validate the Android toolchain. The final engine will only be added after repository visibility is changed to Private.
+## 当前技术环境
 
-Chaquopy 17.2.0 / Python 3.10 / Android ARM64. Lottery results are random; model scores do not guarantee wins.
+- Android / Kotlin
+- Chaquopy 17.2.0
+- Python 3.10
+- Android ARM64
+- NumPy 1.23.3、SciPy 1.8.1、scikit-learn 1.3.2
+
+## 后续开发方向
+
+1. 接入经审查的通用业务引擎与 Android 调用接口。
+2. 将用户数据保存在各自设备的应用私有目录。
+3. 增加数据检查、历史记录、统计分析等只读功能。
+4. 再逐步接入导入、预测与受保护的研究功能。
+5. 提供公开构建与版本更新说明。
+
+## 数据与隐私
+
+公开仓库只保存通用应用代码，不应提交任何用户的开奖记录、预测记录、模型权重、配置、备份、日志或密钥。已加入常见本地数据文件排除规则，但提交前仍须检查变更内容。
+
+## 免责声明
+
+彩票开奖结果具有随机性。统计模型和历史数据分析不能保证预测准确或中奖，也不构成投注建议。
