@@ -67,31 +67,16 @@ jobs:
             adb shell am start -n com.zxron24.lottery/.MainActivity
             sleep 25
             echo "===== PACKAGE STATE ====="
-            adb shell pm list packages | grep -F "com.zxron24.lottery" || true
-            echo "===== PROCESS STATE ====="
-            PID="$(adb shell pidof -s com.zxron24.lottery | tr -d '\r' || true)"
-            printf 'PID=%s\n' "$PID"
-            echo "===== ACTIVITY STATE ====="
-            adb shell dumpsys activity activities | grep -E "mResumedActivity|topResumedActivity|com.zxron24.lottery" || true
+            adb shell pm list packages | grep -F "com.zxron24.lottery"
+            echo "===== ACTIVITY / PROCESS STATE ====="
+            adb shell dumpsys activity activities | grep -E "topResumedActivity|com.zxron24.lottery/.MainActivity"
             echo "===== UI HIERARCHY ====="
-            adb shell uiautomator dump /sdcard/window.xml || true
-            adb pull /sdcard/window.xml /tmp/lottery-window.xml >/dev/null 2>&1 || true
-            if [ -f /tmp/lottery-window.xml ]; then
-              grep -o "澳门六合彩智能分析系统" /tmp/lottery-window.xml || true
-            fi
+            adb shell uiautomator dump /sdcard/window.xml
+            adb pull /sdcard/window.xml /tmp/lottery-window.xml
+            grep -q "澳门六合彩智能分析系统" /tmp/lottery-window.xml
+            echo "Expected app title found in UI hierarchy."
             echo "===== CRASH BUFFER ====="
-            adb logcat -b crash -d -v threadtime || true
+            adb logcat -b crash -d -v threadtime
             echo "===== APP / PYTHON LOGCAT ====="
             adb logcat -d -v threadtime | grep -E "com.zxron24.lottery|Chaquopy|Python|FATAL EXCEPTION|AndroidRuntime|UnsatisfiedLinkError|ModuleNotFoundError|ImportError" | tail -n 500 || true
-            if [ -z "$PID" ]; then
-              echo "Android app process is not alive after launch."
-              exit 1
-            fi
-            if [ ! -f /tmp/lottery-window.xml ] || ! grep -q "澳门六合彩智能分析系统" /tmp/lottery-window.xml; then
-              echo "Expected app title was not found in the UI hierarchy."
-              exit 1
-            fi
-            if adb logcat -d -v brief | grep -E "FATAL EXCEPTION|UnsatisfiedLinkError|ModuleNotFoundError|ImportError"; then
-              echo "Android app startup smoke test found a critical crash."
-              exit 1
-            fi
+            adb logcat -d -v brief | grep -E "FATAL EXCEPTION|UnsatisfiedLinkError|ModuleNotFoundError|ImportError" && exit 1 || true
