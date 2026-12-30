@@ -5,6 +5,7 @@ This module uses only the Python standard library and never modifies source file
 """
 import argparse
 import hashlib
+import io
 import json
 import os
 import stat
@@ -106,19 +107,44 @@ def export_pydroid_backup(source_dir, output_path):
                 size = 0
                 info = zipfile.ZipInfo(rel)
                 info.compress_type = zipfile.ZIP_DEFLATED
-                with open(full, "rb") as source, archive.open(info, "w") as target:
-                    while True:
-                        chunk = source.read(64 * 1024)
-                        if not chunk:
-                            break
-                        size += len(chunk)
-                        written += len(chunk)
-                        if written > MAX_BYTES:
-                            raise ValueError("源数据在导出期间增长，超过100MB限制")
-                        digest.update(chunk)
-                        target.write(chunk)
-                if size != os.path.getsize(full):
-                    raise ValueError("源文件在导出期间发生变化：" + rel)
+                original_size = os.path.getsize(full)
+                with open(full, "rb") as source_file:
+                    transformed = (
+                        rel == "weights_official.json"
+                        and os.path.basename(full) == "model_weights_v32.json"
+                    )
+                    if transformed:
+                        original_payload = source_file.read(MAX_BYTES + 1)
+                        if len(original_payload) > MAX_BYTES:
+                            raise ValueError("旧版正式权重文件超过100MB限制")
+                        try:
+                            legacy_weights = json.loads(original_payload.decode("utf-8"))
+                        except Exception as exc:
+                            raise ValueError("旧版正式权重JSON无法解析") from exc
+                        if not isinstance(legacy_weights, dict):
+                            raise ValueError("旧版正式权重格式错误")
+                        if "weights" not in legacy_weights:
+                            legacy_weights = {"weights": legacy_weights}
+                        if not isinstance(legacy_weights.get("weights"), dict):
+                            raise ValueError("旧版正式权重缺少有效weights对象")
+                        stream = io.BytesIO(json.dumps(
+                            legacy_weights, ensure_ascii=False, sort_keys=True
+                        ).encode("utf-8"))
+                    else:
+                        stream = source_file
+                    with archive.open(info, "w") as target:
+                        while True:
+                            chunk = stream.read(64 * 1024)
+                            if not chunk:
+                                break
+                            size += len(chunk)
+                            written += len(chunk)
+                            if written > MAX_BYTES:
+                                raise ValueError("源数据在导出期间增长，超过100MB限制")
+                            digest.update(chunk)
+                            target.write(chunk)
+                    if os.path.getsize(full) != original_size:
+                        raise ValueError("源文件在导出期间发生变化：" + rel)
                 files.append({"path": rel, "size": size, "sha256": digest.hexdigest()})
             manifest = {
                 "format": BACKUP_FORMAT, "version": 1,
