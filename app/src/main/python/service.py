@@ -268,7 +268,7 @@ def export_backup_base64():
                 rel = os.path.relpath(path, _DATA_DIR).replace(os.sep, "/")
                 if rel == "manifest.json":
                     raise ValueError("应用数据中存在保留的备份清单文件名，停止导出")
-                if rel.startswith("../") or rel.startswith("/")
+                if rel.startswith("../") or rel.startswith("/"):
                     raise ValueError("备份路径越界")
                 size = os.path.getsize(path)
                 total += size
