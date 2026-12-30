@@ -13,6 +13,9 @@ import android.widget.Button
 import android.widget.LinearLayout
 import android.widget.ScrollView
 import android.widget.TextView
+import java.io.ByteArrayOutputStream
+import java.io.File
+import java.io.FileOutputStream
 import com.chaquo.python.Python
 import com.chaquo.python.android.AndroidPlatform
 
@@ -178,17 +181,60 @@ class MainActivity : Activity() {
             .show()
     }
 
+    private fun copyUriToBoundedTempFile(uri: Uri, maxBytes: Long): File {
+        val temp = File.createTempFile("lottery-restore-", ".zip", cacheDir)
+        try {
+            val input = contentResolver.openInputStream(uri)
+                ?: throw IllegalStateException("无法读取备份文件")
+            input.use { source ->
+                FileOutputStream(temp).use { target ->
+                    val buffer = ByteArray(8192)
+                    var total = 0L
+                    while (true) {
+                        val count = source.read(buffer)
+                        if (count < 0) break
+                        if (total + count > maxBytes) {
+                            throw IllegalArgumentException("备份文件超过100MB限制")
+                        }
+                        target.write(buffer, 0, count)
+                        total += count
+                    }
+                }
+            }
+            return temp
+        } catch (e: Exception) {
+            temp.delete()
+            throw e
+        }
+    }
+
+    private fun readUriBounded(uri: Uri, maxBytes: Int): ByteArray {
+        val output = ByteArrayOutputStream()
+        val input = contentResolver.openInputStream(uri)
+            ?: throw IllegalStateException("无法读取所选文件")
+        input.use { source ->
+            val buffer = ByteArray(8192)
+            var total = 0
+            while (true) {
+                val count = source.read(buffer)
+                if (count < 0) break
+                if (total > maxBytes - count) {
+                    throw IllegalArgumentException("文件超过10MB，请拆分后导入。")
+                }
+                output.write(buffer, 0, count)
+                total += count
+            }
+        }
+        return output.toByteArray()
+    }
+
     private fun performBackupRestore(uri: Uri) {
         output.text = "正在验证并恢复备份，请勿关闭应用……"
         Thread {
+            var temp: File? = null
             val message = try {
-                val bytes = contentResolver.openInputStream(uri)?.use { it.readBytes() }
-                    ?: throw IllegalStateException("无法读取备份文件")
-                if (bytes.size > 100 * 1024 * 1024) {
-                    throw IllegalArgumentException("备份文件超过100MB限制")
-                }
-                val encoded = Base64.encodeToString(bytes, Base64.NO_WRAP)
-                val raw = service?.callAttr("restore_backup_json", encoded)?.toString()
+                temp = copyUriToBoundedTempFile(uri, 100L * 1024 * 1024)
+                val raw = service?.callAttr("restore_backup_file_json", temp.absolutePath)?.toString()
                     ?: throw IllegalStateException("恢复服务未启动")
                 val result = org.json.JSONObject(raw)
                 if (result.optBoolean("ok")) {
@@ -198,6 +244,8 @@ class MainActivity : Activity() {
                 }
             } catch (e: Exception) {
                 "备份恢复失败：${e}。原有数据已尽力保护。"
+            } finally {
+                temp?.delete()
             }
             runOnUiThread { output.text = message }
         }.start()
@@ -209,16 +257,11 @@ class MainActivity : Activity() {
                 val column = cursor.getColumnIndex(OpenableColumns.DISPLAY_NAME)
                 if (cursor.moveToFirst() && column >= 0) cursor.getString(column) else "history.csv"
             } ?: "history.csv"
-            val bytes = contentResolver.openInputStream(uri)?.use { it.readBytes() }
-                ?: throw IllegalStateException("无法读取所选文件")
-            if (bytes.size > 10 * 1024 * 1024) {
-                output.text = "文件超过10MB，请拆分后导入。"
-                return
-            }
             if (fileName.lowercase().endsWith(".zip")) {
                 restoreBackupFile(uri)
                 return
             }
+            val bytes = readUriBounded(uri, 10 * 1024 * 1024)
             val content = String(bytes, Charsets.UTF_8)
             output.text = "正在检查并导入：$fileName"
             val result = service?.callAttr("import_json", content, fileName)?.toString()
