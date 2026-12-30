@@ -42,6 +42,9 @@ class MainActivity : Activity() {
         }
         root.addView(heading)
         addButton(root, "导入开奖数据（CSV / JSON）") { chooseImportFile() }
+        addButton(root, "立即联网同步开奖") { syncRemote() }
+        addButton(root, "机器学习模型状态") { showModelStatus() }
+        addButton(root, "机器人学习状态") { showLearningStatus() }
         addButton(root, "数据状态") { showStatus() }
         addButton(root, "数据检查") { showValidation() }
         addButton(root, "最近开奖记录") { showRecent() }
@@ -54,6 +57,39 @@ class MainActivity : Activity() {
         root.addView(output)
         setContentView(ScrollView(this).apply { addView(root) })
         showStatus()
+        syncRemote(silent = true)
+    }
+
+    private fun syncRemote(silent: Boolean = false) {
+        if (!silent) output.text = "正在连接开奖数据源，请稍候……"
+        Thread {
+            val result = try {
+                service?.callAttr("sync_json")?.toString() ?: "服务未启动"
+            } catch (e: Exception) {
+                "{\\"ok\\":false,\\"message\\":\\""+e.toString().replace("\\", "/")+"\\"}"
+            }
+            runOnUiThread {
+                output.text = "联网同步结果\\n$result\\n\\n数据仍保存在本应用私有目录。"
+            }
+        }.start()
+    }
+
+    private fun showModelStatus() {
+        output.text = "机器学习模型运行状态\\n正在训练并检查四种模型，请稍候……"
+        Thread {
+            val result = try { service?.callAttr("model_status_json")?.toString() ?: "服务未启动" }
+                catch (e: Exception) { e.toString() }
+            runOnUiThread { output.text = "机器学习模型状态\\n$result" }
+        }.start()
+    }
+
+    private fun showLearningStatus() {
+        output.text = "正在读取学习报告状态……"
+        Thread {
+            val result = try { service?.callAttr("learning_status_json")?.toString() ?: "服务未启动" }
+                catch (e: Exception) { e.toString() }
+            runOnUiThread { output.text = "机器人学习状态\\n$result\\n\\n候选权重不会未经评估和人工批准自动替换正式权重。" }
+        }.start()
     }
 
     private fun addButton(parent: LinearLayout, label: String, action: () -> Unit) {
