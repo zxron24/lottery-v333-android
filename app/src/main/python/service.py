@@ -294,6 +294,82 @@ def export_backup_base64():
     return base64.b64encode(raw).decode("ascii")
 
 
+
+@_synchronized
+def export_backup_file(path):
+    """Stream a verified app-private backup ZIP directly to a temporary file."""
+    _ready()
+    path = os.path.abspath(str(path or ""))
+    if not path or os.path.islink(path):
+        raise ValueError("备份临时文件路径无效")
+    try:
+        if os.path.commonpath([_DATA_DIR, path]) == _DATA_DIR:
+            raise ValueError("备份临时文件必须位于应用数据目录之外")
+    except ValueError as exc:
+        if str(exc).startswith("备份临时文件"):
+            raise
+    parent = os.path.dirname(path)
+    if not os.path.isdir(parent):
+        raise ValueError("备份临时目录不存在")
+    files = []
+    total = 0
+    try:
+        with zipfile.ZipFile(path, "w", compression=zipfile.ZIP_DEFLATED) as archive:
+            for root, dirs, names in os.walk(_DATA_DIR):
+                dirs[:] = [d for d in dirs if not d.startswith(".lottery_restore_")]
+                for name in sorted(names):
+                    if name.endswith(".tmp"):
+                        continue
+                    source_path = os.path.join(root, name)
+                    if os.path.islink(source_path) or not os.path.isfile(source_path):
+                        continue
+                    rel = os.path.relpath(source_path, _DATA_DIR).replace(os.sep, "/")
+                    if (rel == "manifest.json" or rel.startswith("../")
+                            or rel.startswith("/") or "\\" in rel):
+                        raise ValueError("备份路径非法或包含保留文件名")
+                    expected_size = os.path.getsize(source_path)
+                    if total + expected_size > _BACKUP_MAX_BYTES:
+                        raise ValueError("应用数据超过100MB，暂不支持一次性完整备份")
+                    digest = hashlib.sha256()
+                    actual_size = 0
+                    info = zipfile.ZipInfo(rel)
+                    info.compress_type = zipfile.ZIP_DEFLATED
+                    with open(source_path, "rb") as source, archive.open(info, "w") as target:
+                        while True:
+                            chunk = source.read(64 * 1024)
+                            if not chunk:
+                                break
+                            actual_size += len(chunk)
+                            if total + actual_size > _BACKUP_MAX_BYTES:
+                                raise ValueError("应用数据超过100MB，暂不支持一次性完整备份")
+                            digest.update(chunk)
+                            target.write(chunk)
+                    if actual_size != expected_size:
+                        raise ValueError("备份期间文件发生变化，已停止导出：" + rel)
+                    total += actual_size
+                    files.append({
+                        "path": rel, "size": actual_size,
+                        "sha256": digest.hexdigest(),
+                    })
+            manifest = {
+                "format": _BACKUP_FORMAT, "version": 1,
+                "file_count": len(files), "total_bytes": total, "files": files,
+            }
+            archive.writestr("manifest.json", json.dumps(
+                manifest, ensure_ascii=False, sort_keys=True
+            ).encode("utf-8"))
+        archive_size = os.path.getsize(path)
+        if archive_size > _BACKUP_MAX_BYTES:
+            raise ValueError("压缩备份文件超过100MB")
+        return {"ok": True, "bytes": archive_size, "file_count": len(files)}
+    except Exception:
+        try:
+            if os.path.exists(path):
+                os.remove(path)
+        except OSError:
+            pass
+        raise
+
 def restore_backup_base64(encoded):
     """Restore a verified backup supplied as base64 (legacy/API compatibility)."""
     try:
@@ -487,6 +563,7 @@ def recent_json(limit=30): return _json_call("get_recent_records", limit)
 def validation_json(): return _json_call("validate_data")
 def statistics_json(): return _json_call("get_statistics")
 def import_json(payload, filename=""): return _json_call("import_payload", payload, filename)
+def export_backup_file_json(path): return _json_call("export_backup_file", path)
 def restore_backup_file_json(path): return _json_call("restore_backup_file", path)
 
 
