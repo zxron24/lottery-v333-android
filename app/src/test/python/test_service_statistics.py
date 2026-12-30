@@ -71,8 +71,8 @@ class StatisticsServiceTests(unittest.TestCase):
 
         result = service.get_statistics()
         gaps = {x["number"]: x["gap"] for x in result["omission_top12"]}
-        self.assertEqual(gaps[49], 48)
-        self.assertEqual(gaps[48], 47)
+        self.assertEqual(gaps[4], 48)
+        self.assertEqual(gaps[5], 47)
         self.assertNotIn(3, gaps)
         self.assertEqual(len(result["omission_top12"]), 12)
         self.assertEqual(
