@@ -1,0 +1,27 @@
+plugins {
+    id("com.android.application")
+    id("org.jetbrains.kotlin.android")
+    id("com.chaquo.python")
+}
+android {
+    namespace = "com.zxron24.lottery"
+    compileSdk = 35
+    defaultConfig {
+        applicationId = "com.zxron24.lottery"
+        minSdk = 24
+        targetSdk = 35
+        versionCode = 1
+        versionName = "3.3.3"
+        ndk { abiFilters += listOf("arm64-v8a") }
+    }
+}
+chaquopy {
+    defaultConfig {
+        version = "3.10"
+        pip {
+            install("numpy==1.23.3")
+            install("scipy==1.8.1")
+            install("scikit-learn==1.3.2")
+        }
+    }
+}
