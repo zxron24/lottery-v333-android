@@ -99,7 +99,7 @@ jobs:
           set -euo pipefail
           KEYSTORE="$RUNNER_TEMP/lottery-ci-smoke-test.jks"
           keytool -genkeypair -noprompt -v             -keystore "$KEYSTORE"             -storepass "ci-only-store-password"             -keypass "ci-only-store-password"             -alias "ci-smoke-test"             -dname "CN=CI Smoke Test, OU=Build Validation, O=OpenAI Test, L=NA, ST=NA, C=US"             -keyalg RSA -keysize 2048 -validity 2
-          ANDROID_KEYSTORE_PATH="$KEYSTORE"           ANDROID_KEYSTORE_PASSWORD="ci-only-store-password"           ANDROID_KEY_ALIAS="ci-smoke-test"           ANDROID_KEY_PASSWORD="ci-only-key-password"             gradle --no-daemon --stacktrace assembleRelease
+          ANDROID_KEYSTORE_PATH="$KEYSTORE"           ANDROID_KEYSTORE_PASSWORD="ci-only-store-password"           ANDROID_KEY_ALIAS="ci-smoke-test"           ANDROID_KEY_PASSWORD="ci-only-store-password"             gradle --no-daemon --stacktrace assembleRelease
           echo "Release signing configuration passed with a disposable CI-only key; no APK will be published."
       - name: Build fixed-signed release APK
         if: steps.signing_status.outputs.configured == 'true'
