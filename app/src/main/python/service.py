@@ -164,20 +164,37 @@ def _canonical_import_row(item, index):
         return None
     issue = pick("issue", "期号", "开奖期号")
     date = pick("date", "开奖日期", "日期")
-    special = pick("special", "特码", "特别号码")
+    special = pick("special", "特码", "特别号", "特别号码")
     main = pick("main", "numbers", "平码", "正码")
     if main is None:
-        main = [pick("main%s" % n, "平码%s" % n, "正码%s" % n) for n in range(1, 7)]
+        main = [pick("main%s" % n, "平码%s" % n, "正码%s" % n,
+                     "号码%s" % n, "正码号码%s" % n) for n in range(1, 7)]
     if any(x is None for x in main) if isinstance(main, (list, tuple)) else False:
         raise ValueError("第%s行缺少6个平码" % index)
     normalized = engine.normalize_record({"issue": issue, "date": date,
                                           "main": main, "special": special})
     if normalized is None:
         raise ValueError("第%s行期号或号码无法解析" % index)
-    if not engine.parse_date(normalized.get("date")):
-        raise ValueError("第%s行开奖日期格式错误或缺失" % index)
+    date_value = normalized.get("date", "")
+    if date_value and not engine.parse_date(date_value):
+        raise ValueError("第%s行开奖日期格式错误" % index)
     engine.validate_record(normalized)
     return normalized
+
+
+def _check_import_dates(rows):
+    """Validate supplied dates only; historical imports may legitimately omit dates."""
+    last_date = None
+    for row in sorted(rows, key=lambda item: item["issue"]):
+        value = row.get("date", "")
+        if not value:
+            continue
+        parsed = engine.parse_date(value)
+        if parsed is None:
+            raise ValueError("第%s期开奖日期格式错误" % row["issue"])
+        if last_date is not None and parsed.date() <= last_date:
+            raise ValueError("合并后已填写的开奖日期重复或倒序；整批未写入")
+        last_date = parsed.date()
 
 def _parse_import_payload(payload, filename):
     text = str(payload)
@@ -233,9 +250,7 @@ def import_payload(payload, filename=""):
                 merged[issue] = row
                 added += 1
         result = sorted(merged.values(), key=lambda r: r["issue"])
-        date_errors = engine.check_dates(result)
-        if date_errors:
-            raise ValueError("合并后日期检查未通过：" + "；".join(date_errors[:5]) + "；整批未写入")
+        _check_import_dates(result)
         if added:
             engine.save_history(result)
         return {"ok": True, "added": added, "skipped": skipped,
