@@ -101,13 +101,25 @@ def validate_data():
             if seqs:
                 missing.extend(year * 1000 + n for n in range(min(seqs), max(seqs) + 1)
                                if n not in seqs)
-        date_errors = engine.check_dates(rows)
+        try:
+            _check_import_dates(rows)
+            date_errors = []
+        except Exception as exc:
+            date_errors = [str(exc)]
         errors = date_errors + format_errors
-        return {"ok": not errors and not missing, "records": len(rows),
+        missing_date_count = sum(1 for row in rows if not row.get("date"))
+        ok = not errors and not missing
+        message = ("数据检查通过" if ok else
+                   ("发现中间缺号，请对照官方历史开奖核实" if missing and not errors
+                    else "发现日期或期号异常，请核对原始开奖来源"))
+        if ok and missing_date_count:
+            message += "；另有%s期原始记录未提供开奖日期，未伪造日期" % missing_date_count
+        return {"ok": ok, "records": len(rows),
                 "missing_issues": missing[:100], "missing_issue_count": len(missing),
+                "missing_date_count": missing_date_count,
                 "date_errors": errors[:100], "date_error_count": len(errors),
-                "checked_rule": "按年份拆分YYYYNNN期号，只检查该年已有记录范围内的中间缺号；不把跨年数字差当作缺期",
-                "message": ("数据检查通过：未发现日期/期号异常或中间缺号" if not errors and not missing else ("发现中间缺号，请对照官方历史开奖核实" if missing and not errors else "发现日期或期号异常，请核对原始开奖来源"))}
+                "checked_rule": "按年份拆分YYYYNNN期号，只检查该年已有记录范围内的中间缺号；只校验已提供的日期，空日期作为信息缺失单独统计",
+                "message": message}
     except Exception as exc:
         return {"ok": False, "records": 0, "missing_issues": [],
                 "missing_issue_count": 0, "date_errors": [str(exc)],
