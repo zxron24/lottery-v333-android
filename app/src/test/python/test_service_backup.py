@@ -7,6 +7,7 @@ import os
 import tempfile
 import unittest
 import zipfile
+from unittest.mock import patch
 
 import lottery_v33_3 as engine
 import service
@@ -204,6 +205,31 @@ class BackupRestoreTests(unittest.TestCase):
         restored = service.restore_backup_file(backup_path)
         self.assertTrue(restored["ok"], restored)
         self.assertEqual([row["issue"] for row in engine.load_history()], [2026001])
+
+    def test_restore_preserves_live_file_if_backup_rename_fails(self):
+        engine.save_history([self._row(2026001)])
+        encoded = service.export_backup_base64()
+        backup_path = os.path.join(self.temp.name, "restore-rename-failure.zip")
+        with open(backup_path, "wb") as stream:
+            stream.write(base64.b64decode(encoded))
+
+        engine.save_history([self._row(2026003)])
+        before = engine.history_hash(engine.load_history())
+        real_replace = os.replace
+        calls = {"count": 0}
+
+        def fail_first_replace(source, destination):
+            calls["count"] += 1
+            if calls["count"] == 1:
+                raise OSError("simulated failure moving live file to rollback")
+            return real_replace(source, destination)
+
+        with patch("service.os.replace", side_effect=fail_first_replace):
+            result = service.restore_backup_file(backup_path)
+
+        self.assertFalse(result["ok"])
+        self.assertEqual(engine.history_hash(engine.load_history()), before)
+        self.assertTrue(os.path.isfile(engine.HISTORY_FILE))
 
     def test_restore_from_private_file_rejects_oversized_archive(self):
         backup_path = os.path.join(self.temp.name, "oversized.zip")
