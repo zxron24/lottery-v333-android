@@ -489,13 +489,22 @@ def _restore_backup_source(source):
                     raise ValueError("备份清单SHA-256格式错误")
                 declared_paths.add(name)
                 declared_total += size
-                payload = archive.read(entries[name])
-                if len(payload) != size or hashlib.sha256(payload).hexdigest() != digest:
-                    raise ValueError("备份校验失败：" + name)
                 target = os.path.join(stage_files, *name.split("/"))
                 os.makedirs(os.path.dirname(target), exist_ok=True)
-                with open(target, "wb") as stream:
-                    stream.write(payload)
+                actual_size = 0
+                actual_digest = hashlib.sha256()
+                with archive.open(entries[name], "r") as source, open(target, "wb") as stream:
+                    while True:
+                        chunk = source.read(64 * 1024)
+                        if not chunk:
+                            break
+                        actual_size += len(chunk)
+                        if actual_size > size or actual_size > _BACKUP_MAX_BYTES:
+                            raise ValueError("备份文件实际大小超过清单限制：" + name)
+                        actual_digest.update(chunk)
+                        stream.write(chunk)
+                if actual_size != size or actual_digest.hexdigest() != digest:
+                    raise ValueError("备份校验失败：" + name)
             if declared_paths != set(entries) or declared_total != extracted_total:
                 raise ValueError("备份清单未覆盖全部文件或总大小不一致")
 
