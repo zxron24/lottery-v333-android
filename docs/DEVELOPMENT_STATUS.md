@@ -1,12 +1,12 @@
 # 开发进度（持续更新）
 
-最后更新：2026-12-31（触发正式固定签名 Secrets 复核）
+最后更新：2026-12-31（正式固定签名 APK 已通过指纹核验）
 
 ## 当前状态
 
-**阶段：第一阶段基础功能整合与验证；用户已配置正式固定签名所需的四项 GitHub Actions Secrets，等待 CI 实际读取密钥并验证正式签名 APK；旧数据迁移与实体手机验收仍未完成。**
+**阶段：第一阶段基础功能整合与验证；正式固定签名 APK 已由 CI 成功构建，证书指纹与用户本地 keystore 完全一致；旧数据迁移与实体手机验收仍未完成。**
 
-最近一次已完成 Android CI：run `52892001666`，提交 `c42403cce4a654b82d663f2d3231c573fd62c133`，结果 Success。Python 测试、Debug / x86_64 构建、模拟器安装启动、截图上传均通过；使用一次性 CI 密钥执行 `assembleRelease`，并通过 `apksigner verify` 签名校验。临时 APK 未上传、不可作为正式安装包。用户随后确认已在 GitHub Actions Secrets 添加四项正式签名配置；Secrets 更新本身不会自动触发工作流，需由后续代码提交触发验证。
+最近一次 Android CI：run `52896581228`（#114），提交 `0011229006d5d74a99cf1327cfc9a289b53d763d`，结果 Success。Python 测试、Debug / x86_64 构建、模拟器安装启动均通过。正式固定签名 Release APK 已构建并上传 artifact `lottery-v3333-android-signed-release`；`apksigner verify` 通过，证书 SHA-256 为 `b6d9549a0378dc71b97c2d90b470eaed508bd1f9113f506f9be633f35860c373`，与用户本地 keystore 指纹完全一致。
 
 | 项目 | 状态 | 说明 |
 |---|---|---|
@@ -22,8 +22,8 @@
 | 新应用包名 | 已调整 | `com.zxron24.lottery.v3333`，用于与旧包并行安装，避免要求卸载旧版 |
 | 固定签名 Gradle 配置 | 已提交 | Release 构建必须提供固定 keystore 和四项环境变量 |
 | Release 签名 CI 检查 | 已验证通过 | 一次性 CI 密钥成功执行 `assembleRelease` 并通过 `apksigner verify`；临时 APK 不上传、不交付 |
-| 正式固定签名 Secrets | 用户已配置 | 用户确认四项 Actions Secrets 均已添加；尚未由新 CI 验证读取结果 |
-| 正式固定签名 APK | 等待 CI 验证 | 必须验证 APK 证书 SHA-256 与用户本地 keystore 指纹完全一致后，才能交付 |
+| 正式固定签名 Secrets | CI 已验证读取 | 四项 Actions Secrets 均已被工作流成功读取 |
+| 正式固定签名 APK | 已构建并通过指纹核验 | artifact `lottery-v3333-android-signed-release`；证书指纹与本地 JKS 完全一致；仍不是项目最终验收版 |
 | 实体 Android 手机验收 | 未完成 | 固定签名及迁移方案完成后再安装验证 |
 
 ## 固定签名要求
@@ -39,7 +39,7 @@ GitHub Actions Secrets 名称：
 
 `B6:D9:54:9A:03:78:DC:71:B9:7C:2D:90:B4:70:EA:ED:50:8B:D1:F9:11:3F:50:6F:9B:E6:33:F3:58:60:C3:73`
 
-后续 CI 必须从正式 Release APK 提取证书指纹并与上述值逐字节核对。不得把 keystore、私钥或密码上传到公开仓库或发送到聊天。未完成指纹核对前，不交付 APK。
+CI run `52896581228` 已从正式 Release APK 提取证书指纹并与上述值逐字节核对一致。不得把 keystore、私钥或密码上传到公开仓库或发送到聊天。固定签名链路已完成，但 APK 仍须等待第一阶段真机和迁移验收后再作为正式稳定版交付。
 
 由于旧版安装包签名私钥未找到，新版采用独立 applicationId 并行安装方案。不得要求用户卸载旧版、清除应用数据或删除 Pydroid 私有目录。旧版数据须先导出并在新版验证恢复后，才考虑后续切换。
 
