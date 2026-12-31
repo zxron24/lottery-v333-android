@@ -529,9 +529,16 @@ def _restore_backup_source(source):
             old_path = os.path.join(rollback_dir, *name.split("/"))
             if existed:
                 os.makedirs(os.path.dirname(old_path), exist_ok=True)
-            replaced.append((destination, old_path if existed else None))
             if existed:
+                # Record the rollback only after the original file was moved
+                # successfully. If that first replace fails, the live file is
+                # still in place and must never be removed by rollback.
                 os.replace(destination, old_path)
+                replaced.append((destination, old_path))
+            else:
+                # If installing a new file fails, rollback may safely remove
+                # only a destination created by this restore attempt.
+                replaced.append((destination, None))
             os.replace(staged_path, destination)
         return {"ok": True, "restored_files": len(entries),
                 "restored_bytes": extracted_total,
