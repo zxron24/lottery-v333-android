@@ -15,27 +15,22 @@ import android.widget.TextView
 import java.io.ByteArrayOutputStream
 import java.io.File
 import java.io.FileOutputStream
+import java.util.concurrent.Executors
 import com.chaquo.python.Python
 import com.chaquo.python.android.AndroidPlatform
 
 class MainActivity : Activity() {
     private lateinit var output: TextView
-    private var service: com.chaquo.python.PyObject? = null
+    @Volatile private var service: com.chaquo.python.PyObject? = null
+    private val serviceExecutor = Executors.newSingleThreadExecutor { runnable ->
+        Thread(runnable, "lottery-python-service").apply { isDaemon = true }
+    }
     private val pickFileRequest = 3107
     private val createBackupRequest = 3108
     private val restoreBackupRequest = 3109
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
-        try {
-            if (!Python.isStarted()) Python.start(AndroidPlatform(this))
-            service = Python.getInstance().getModule("service")
-            service?.callAttr("initialize", filesDir.absolutePath)
-        } catch (e: Exception) {
-            showFatalError(e)
-            return
-        }
-
         val root = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
             setPadding(24, 28, 24, 24)
@@ -66,13 +61,25 @@ class MainActivity : Activity() {
         }
         root.addView(output)
         setContentView(ScrollView(this).apply { addView(root) })
-        showStatus()
-        syncRemote(silent = true)
+        output.text = "正在启动Python分析引擎并检查本地数据，请稍候……"
+        serviceExecutor.execute {
+            try {
+                if (!Python.isStarted()) Python.start(AndroidPlatform(this))
+                service = Python.getInstance().getModule("service")
+                service?.callAttr("initialize", filesDir.absolutePath)
+                runOnUiThread {
+                    showStatus()
+                    syncRemote(silent = true)
+                }
+            } catch (e: Exception) {
+                runOnUiThread { showFatalError(e) }
+            }
+        }
     }
 
     private fun syncRemote(silent: Boolean = false) {
         if (!silent) output.text = "正在连接开奖数据源，请稍候……"
-        Thread {
+        serviceExecutor.execute {
             val result = try {
                 service?.callAttr("sync_json")?.toString() ?: "服务未启动"
             } catch (e: Exception) {
@@ -81,7 +88,7 @@ class MainActivity : Activity() {
             runOnUiThread {
                 output.text = "联网同步结果\n$result\n\n数据仍保存在本应用私有目录。"
             }
-        }.start()
+        }
     }
 
     private fun showModelStatus() {
@@ -368,78 +375,104 @@ class MainActivity : Activity() {
     }
 
     private fun showStatus() {
-        output.text = "数据状态\n" + (service?.callAttr("status_json")?.toString() ?: "服务未启动") +
-            "\n\n数据保存在本应用私有目录，不会上传到公开仓库。"
+        output.text = "正在读取数据状态……"
+        serviceExecutor.execute {
+            val result = try {
+                service?.callAttr("status_json")?.toString() ?: "服务未启动"
+            } catch (e: Exception) {
+                "数据状态读取失败：$e"
+            }
+            runOnUiThread {
+                output.text = "数据状态\n$result\n\n数据保存在本应用私有目录，不会上传到公开仓库。"
+            }
+        }
     }
 
     private fun showValidation() {
-        try {
-            val data = org.json.JSONObject(service?.callAttr("validation_json")?.toString() ?: "{}")
-            val missing = data.optInt("missing_issue_count")
-            val errors = data.optInt("date_error_count")
-            val rule = data.optString("checked_rule")
-            val missingList = data.optJSONArray("missing_issues")
-            val errorList = data.optJSONArray("date_errors")
-            val text = StringBuilder()
-            text.append("数据检查报告\n")
-            text.append("历史记录：").append(data.optInt("records")).append(" 期\n")
-            text.append("日期/期号格式错误：").append(errors).append(" 条\n")
-            text.append("期号中间缺号：").append(missing).append(" 期\n\n")
-            text.append("检查口径：").append(rule).append("\n\n")
-            if (missing > 0 && missingList != null) {
-                text.append("缺号示例：\n")
-                for (i in 0 until minOf(missingList.length(), 30)) text.append(missingList.opt(i)).append("  ")
-                text.append("\n\n")
+        output.text = "正在检查历史开奖数据……"
+        serviceExecutor.execute {
+            val result = try {
+                val data = org.json.JSONObject(service?.callAttr("validation_json")?.toString() ?: "{}")
+                val missing = data.optInt("missing_issue_count")
+                val errors = data.optInt("date_error_count")
+                val rule = data.optString("checked_rule")
+                val missingList = data.optJSONArray("missing_issues")
+                val errorList = data.optJSONArray("date_errors")
+                val text = StringBuilder()
+                text.append("数据检查报告\\n")
+                text.append("历史记录：").append(data.optInt("records")).append(" 期\\n")
+                text.append("日期/期号格式错误：").append(errors).append(" 条\\n")
+                text.append("期号中间缺号：").append(missing).append(" 期\\n\\n")
+                text.append("检查口径：").append(rule).append("\\n\\n")
+                if (missing > 0 && missingList != null) {
+                    text.append("缺号示例：\\n")
+                    for (i in 0 until minOf(missingList.length(), 30)) text.append(missingList.opt(i)).append("  ")
+                    text.append("\\n\\n")
+                }
+                if (errors > 0 && errorList != null) {
+                    text.append("异常示例：\\n")
+                    for (i in 0 until minOf(errorList.length(), 20)) text.append(errorList.opt(i)).append("\\n")
+                }
+                text.append("\\n结论：").append(data.optString("message"))
+                text.toString()
+            } catch (e: Exception) {
+                "数据检查读取失败：$e"
             }
-            if (errors > 0 && errorList != null) {
-                text.append("异常示例：\n")
-                for (i in 0 until minOf(errorList.length(), 20)) text.append(errorList.opt(i)).append("\n")
-            }
-            text.append("\n结论：").append(data.optString("message"))
-            output.text = text.toString()
-        } catch (e: Exception) { output.text = "数据检查读取失败：$e" }
+            runOnUiThread { output.text = result }
+        }
     }
 
     private fun showRecent() {
-        output.text = "最近开奖记录（最多30期）\n" +
-            (service?.callAttr("recent_json", 30)?.toString() ?: "服务未启动")
+        output.text = "正在读取最近开奖记录……"
+        serviceExecutor.execute {
+            val result = try {
+                service?.callAttr("recent_json", 30)?.toString() ?: "服务未启动"
+            } catch (e: Exception) {
+                "最近开奖记录读取失败：$e"
+            }
+            runOnUiThread { output.text = "最近开奖记录（最多30期）\\n$result" }
+        }
     }
 
     private fun showStatistics() {
-        try {
-            val data = org.json.JSONObject(service?.callAttr("statistics_json")?.toString() ?: "{}")
-            val text = StringBuilder()
-            text.append("特码统计分析报告\n")
-            text.append("样本：").append(data.optInt("records")).append(" 期\n")
-            text.append("统计范围：").append(data.optString("scope")).append("\n")
-            text.append(data.optString("theoretical_model")).append("\n")
-            text.append("单号理论期望次数：").append(data.optDouble("expected_count_per_number")).append("\n")
-            text.append("12码随机命中参考：").append(data.optDouble("random_12_pick_reference_percent")).append("%\n\n")
-            fun appendRows(title: String, key: String, mode: Int) {
-                text.append(title).append("\n")
-                val arr = data.optJSONArray(key) ?: return
-                for (i in 0 until arr.length()) {
-                    val item = arr.getJSONObject(i)
-                    text.append(String.format(java.util.Locale.US, "%02d号  ", item.optInt("number")))
-                    when (mode) {
-                        0 -> text.append(item.optInt("count")).append("次  ")
-                            .append(item.optDouble("percent")).append("%  理论差值 ")
-                            .append(item.optDouble("difference_from_expected"))
-                        1 -> text.append("遗漏 ").append(item.optInt("gap")).append(" 期")
+        output.text = "正在计算特码统计分析……"
+        serviceExecutor.execute {
+            val result = try {
+                val data = org.json.JSONObject(service?.callAttr("statistics_json")?.toString() ?: "{}")
+                val text = StringBuilder()
+                text.append("特码统计分析报告\\n")
+                text.append("样本：").append(data.optInt("records")).append(" 期\\n")
+                text.append("统计范围：").append(data.optString("scope")).append("\\n")
+                text.append(data.optString("theoretical_model")).append("\\n")
+                text.append("单号理论期望次数：").append(data.optDouble("expected_count_per_number")).append("\\n")
+                text.append("12码随机命中参考：").append(data.optDouble("random_12_pick_reference_percent")).append("%\\n\\n")
+                fun appendRows(title: String, key: String, mode: Int) {
+                    text.append(title).append("\\n")
+                    val arr = data.optJSONArray(key) ?: return
+                    for (i in 0 until arr.length()) {
+                        val item = arr.getJSONObject(i)
+                        text.append(String.format(java.util.Locale.US, "%02d号  ", item.optInt("number")))
+                        when (mode) {
+                            0 -> text.append(item.optInt("count")).append("次  ")
+                                .append(item.optDouble("percent")).append("%  理论差值 ")
+                                .append(item.optDouble("difference_from_expected"))
+                            1 -> text.append("遗漏 ").append(item.optInt("gap")).append(" 期")
+                        }
+                        text.append("\\n")
                     }
-                    text.append("\n")
+                    text.append("\\n")
                 }
-                text.append("\n")
+                appendRows("出现次数 TOP12（高频）", "frequency_top12", 0)
+                appendRows("当前遗漏 TOP12", "omission_top12", 1)
+                appendRows("出现次数 BOTTOM12（低频）", "frequency_bottom12", 0)
+                text.append("统计口径与解释：\\n")
+                val notes = data.optJSONArray("interpretation")
+                if (notes != null) for (i in 0 until notes.length()) text.append("• ").append(notes.optString(i)).append("\\n")
+                text.toString()
+            } catch (e: Exception) {
+                "统计分析读取失败：$e"
             }
-            appendRows("出现次数 TOP12（高频）", "frequency_top12", 0)
-            appendRows("当前遗漏 TOP12", "omission_top12", 1)
-            appendRows("出现次数 BOTTOM12（低频）", "frequency_bottom12", 0)
-            text.append("统计口径与解释：\n")
-            val notes = data.optJSONArray("interpretation")
-            if (notes != null) for (i in 0 until notes.length()) text.append("• ").append(notes.optString(i)).append("\n")
-            output.text = text.toString()
-        } catch (e: Exception) {
-            output.text = "统计分析读取失败：$e"
+            runOnUiThread { output.text = result }
         }
     }
 
