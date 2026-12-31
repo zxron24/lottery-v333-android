@@ -42,10 +42,10 @@ class ImportServiceTests(unittest.TestCase):
 
     def test_import_user_csv_number_headers_without_dates(self):
         csv_text = (
-            "期号,号码1,号码2,号码3,号码4,号码5,号码6,特别号\\n"
-            "081,04,14,15,35,36,41,17\\n"
-            "082,03,21,25,33,37,41,27\\n"
-            "083,01,08,23,30,36,46,05\\n"
+            "期号,号码1,号码2,号码3,号码4,号码5,号码6,特别号\n"
+            "081,04,14,15,35,36,41,17\n"
+            "082,03,21,25,33,37,41,27\n"
+            "083,01,08,23,30,36,46,05\n"
         )
         result = service.import_payload(csv_text, "开奖记录_081-345期.csv")
         self.assertTrue(result["ok"], result)
@@ -60,8 +60,8 @@ class ImportServiceTests(unittest.TestCase):
         existing = self._row(80, "2026-03-21")
         engine.save_history([existing])
         csv_text = (
-            "期号,号码1,号码2,号码3,号码4,号码5,号码6,特别号\\n"
-            "081,04,14,15,35,36,41,17\\n"
+            "期号,号码1,号码2,号码3,号码4,号码5,号码6,特别号\n"
+            "081,04,14,15,35,36,41,17\n"
         )
         result = service.import_payload(csv_text, "draws.csv")
         self.assertTrue(result["ok"], result)
@@ -72,8 +72,8 @@ class ImportServiceTests(unittest.TestCase):
 
     def test_import_invalid_nonempty_date_is_rejected_atomically(self):
         csv_text = (
-            "期号,开奖日期,号码1,号码2,号码3,号码4,号码5,号码6,特别号\\n"
-            "2026001,not-a-date,1,2,3,4,5,6,7\\n"
+            "期号,开奖日期,号码1,号码2,号码3,号码4,号码5,号码6,特别号\n"
+            "2026001,not-a-date,1,2,3,4,5,6,7\n"
         )
         result = service.import_payload(csv_text, "draws.csv")
         self.assertFalse(result["ok"])
