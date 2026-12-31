@@ -67,7 +67,7 @@ class ImportServiceTests(unittest.TestCase):
         self.assertTrue(result["ok"], result)
         rows = engine.load_history()
         self.assertEqual(len(rows), 2)
-        self.assertEqual(rows[0]["date"], "2026-03-21")
+        self.assertEqual(rows[0]["date"], "2026-03-21 21:30:00")
         self.assertEqual(rows[1]["date"], "")
 
     def test_import_invalid_nonempty_date_is_rejected_atomically(self):
