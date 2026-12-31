@@ -4,9 +4,9 @@
 
 ## 当前状态
 
-**阶段：第一阶段基础功能整合与验证；CI 模拟器验收通过，固定签名发布与旧数据迁移仍未完成。**
+**阶段：第一阶段基础功能整合与验证；用户已配置正式固定签名所需的四项 GitHub Actions Secrets，等待 CI 实际读取密钥并验证正式签名 APK；旧数据迁移与实体手机验收仍未完成。**
 
-最近一次 Android CI：GitHub Actions run `52890677026`，提交 `bd346335b257e51ffc491dff75c94dad036305ee`，结果 Success。Python 测试、Debug / x86_64 构建、模拟器安装启动、截图上传均通过；使用一次性 CI 密钥执行 `assembleRelease`，并通过 `apksigner verify` 签名校验。临时 APK 未上传、不可作为正式安装包。
+最近一次已完成 Android CI：run `52892001666`，提交 `c42403cce4a654b82d663f2d3231c573fd62c133`，结果 Success。Python 测试、Debug / x86_64 构建、模拟器安装启动、截图上传均通过；使用一次性 CI 密钥执行 `assembleRelease`，并通过 `apksigner verify` 签名校验。临时 APK 未上传、不可作为正式安装包。用户随后确认已在 GitHub Actions Secrets 添加四项正式签名配置；Secrets 更新本身不会自动触发工作流，需由后续代码提交触发验证。
 
 | 项目 | 状态 | 说明 |
 |---|---|---|
@@ -21,8 +21,9 @@
 | Pydroid 旧数据迁移工具 | 已提交并有测试 | 只读导出历史、预测、权重、研究台账及备份目录；需要在旧数据所在设备运行并验证实际文件 |
 | 新应用包名 | 已调整 | `com.zxron24.lottery.v3333`，用于与旧包并行安装，避免要求卸载旧版 |
 | 固定签名 Gradle 配置 | 已提交 | Release 构建必须提供固定 keystore 和四项环境变量 |
-| Release 签名 CI 检查 | 已验证通过 | run `52890677026` 使用一次性 CI 密钥成功执行 `assembleRelease`，并通过 `apksigner verify`；临时 APK 不上传、不交付 |
-| 正式固定签名 APK | 未生成 | 需要用户在 GitHub Actions Secrets 配置个人固定 keystore；不得把私钥提交到公开仓库 |
+| Release 签名 CI 检查 | 已验证通过 | 一次性 CI 密钥成功执行 `assembleRelease` 并通过 `apksigner verify`；临时 APK 不上传、不交付 |
+| 正式固定签名 Secrets | 用户已配置 | 用户确认四项 Actions Secrets 均已添加；尚未由新 CI 验证读取结果 |
+| 正式固定签名 APK | 等待 CI 验证 | 必须验证 APK 证书 SHA-256 与用户本地 keystore 指纹完全一致后，才能交付 |
 | 实体 Android 手机验收 | 未完成 | 固定签名及迁移方案完成后再安装验证 |
 
 ## 固定签名要求
@@ -34,7 +35,11 @@ GitHub Actions Secrets 名称：
 - `ANDROID_KEY_ALIAS`
 - `ANDROID_KEY_PASSWORD`
 
-正式 keystore 必须由用户自行生成并妥善离线备份。不得把 keystore、私钥或密码上传到公开仓库或发送到聊天。没有配置上述 Secrets 时，CI 只验证 Release 构建链路，不发布可安装的正式 APK。
+用户已确认四项 Secrets 均已添加。Termux 本地 keystore 的 Alias 为 `lottery-v3333-release`，证书 SHA-256 指纹为：
+
+`B6:D9:54:9A:03:78:DC:71:B9:7C:2D:90:B4:70:EA:ED:50:8B:D1:F9:11:3F:50:6F:9B:E6:33:F3:58:60:C3:73`
+
+后续 CI 必须从正式 Release APK 提取证书指纹并与上述值逐字节核对。不得把 keystore、私钥或密码上传到公开仓库或发送到聊天。未完成指纹核对前，不交付 APK。
 
 由于旧版安装包签名私钥未找到，新版采用独立 applicationId 并行安装方案。不得要求用户卸载旧版、清除应用数据或删除 Pydroid 私有目录。旧版数据须先导出并在新版验证恢复后，才考虑后续切换。
 
