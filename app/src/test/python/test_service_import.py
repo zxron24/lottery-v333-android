@@ -72,9 +72,9 @@ class ImportServiceTests(unittest.TestCase):
 
     def test_validate_data_reports_missing_dates_without_failing_valid_draws(self):
         csv_text = (
-            "期号,号码1,号码2,号码3,号码4,号码5,号码6,特别号\\n"
-            "081,04,14,15,35,36,41,17\\n"
-            "082,03,21,25,33,37,41,27\\n"
+            "期号,号码1,号码2,号码3,号码4,号码5,号码6,特别号\n"
+            "081,04,14,15,35,36,41,17\n"
+            "082,03,21,25,33,37,41,27\n"
         )
         imported = service.import_payload(csv_text, "draws.csv")
         self.assertTrue(imported["ok"], imported)
