@@ -100,7 +100,10 @@ jobs:
           KEYSTORE="$RUNNER_TEMP/lottery-ci-smoke-test.jks"
           keytool -genkeypair -noprompt -v             -keystore "$KEYSTORE"             -storepass "ci-only-store-password"             -keypass "ci-only-store-password"             -alias "ci-smoke-test"             -dname "CN=CI Smoke Test, OU=Build Validation, O=OpenAI Test, L=NA, ST=NA, C=US"             -keyalg RSA -keysize 2048 -validity 2
           ANDROID_KEYSTORE_PATH="$KEYSTORE"           ANDROID_KEYSTORE_PASSWORD="ci-only-store-password"           ANDROID_KEY_ALIAS="ci-smoke-test"           ANDROID_KEY_PASSWORD="ci-only-store-password"             gradle --no-daemon --stacktrace assembleRelease
-          echo "Release signing configuration passed with a disposable CI-only key; no APK will be published."
+          APKSIGNER="$(find "$ANDROID_HOME/build-tools" -type f -name apksigner -print -quit)"
+          test -n "$APKSIGNER"
+          "$APKSIGNER" verify --verbose --print-certs app/build/outputs/apk/release/app-release.apk
+          echo "Release signing configuration and APK signature verification passed with a disposable CI-only key; no APK will be published."
       - name: Build fixed-signed release APK
         if: steps.signing_status.outputs.configured == 'true'
         env:
@@ -115,6 +118,9 @@ jobs:
           chmod 600 "$KEYSTORE"
           keytool -list -keystore "$KEYSTORE" -storepass "$ANDROID_KEYSTORE_PASSWORD" -alias "$ANDROID_KEY_ALIAS" >/dev/null
           ANDROID_KEYSTORE_PATH="$KEYSTORE"           ANDROID_KEYSTORE_PASSWORD="$ANDROID_KEYSTORE_PASSWORD"           ANDROID_KEY_ALIAS="$ANDROID_KEY_ALIAS"           ANDROID_KEY_PASSWORD="$ANDROID_KEY_PASSWORD"             gradle --no-daemon --stacktrace assembleRelease
+          APKSIGNER="$(find "$ANDROID_HOME/build-tools" -type f -name apksigner -print -quit)"
+          test -n "$APKSIGNER"
+          "$APKSIGNER" verify --verbose --print-certs app/build/outputs/apk/release/app-release.apk
       - name: Upload fixed-signed release APK
         if: steps.signing_status.outputs.configured == 'true'
         uses: actions/upload-artifact@v4
