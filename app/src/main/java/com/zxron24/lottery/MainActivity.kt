@@ -280,24 +280,32 @@ class MainActivity : Activity() {
     }
 
     private fun importSelectedFile(uri: Uri) {
-        try {
-            val fileName = contentResolver.query(uri, null, null, null, null)?.use { cursor ->
-                val column = cursor.getColumnIndex(OpenableColumns.DISPLAY_NAME)
-                if (cursor.moveToFirst() && column >= 0) cursor.getString(column) else "history.csv"
-            } ?: "history.csv"
-            if (fileName.lowercase().endsWith(".zip")) {
-                restoreBackupFile(uri)
-                return
+        output.text = "正在读取并检查导入文件，请稍候……"
+        Thread {
+            val message = try {
+                val fileName = contentResolver.query(uri, null, null, null, null)?.use { cursor ->
+                    val column = cursor.getColumnIndex(OpenableColumns.DISPLAY_NAME)
+                    if (cursor.moveToFirst() && column >= 0) cursor.getString(column) else "history.csv"
+                } ?: "history.csv"
+                if (fileName.lowercase().endsWith(".zip")) {
+                    runOnUiThread { restoreBackupFile(uri) }
+                    return@Thread
+                }
+                val bytes = readUriBounded(uri, 10 * 1024 * 1024)
+                val content = String(bytes, Charsets.UTF_8)
+                val raw = service?.callAttr("import_json", content, fileName)?.toString()
+                    ?: throw IllegalStateException("服务未启动")
+                val result = org.json.JSONObject(raw)
+                if (result.optBoolean("ok")) {
+                    "开奖数据导入结果\n$raw\n\n可点击“数据状态”查看导入后的总期数。"
+                } else {
+                    "导入未完成\n" + result.optString("message", raw) + "\n原有历史数据未被覆盖。"
+                }
+            } catch (e: Exception) {
+                "导入失败：\n$e\n原有数据未被覆盖。"
             }
-            val bytes = readUriBounded(uri, 10 * 1024 * 1024)
-            val content = String(bytes, Charsets.UTF_8)
-            output.text = "正在检查并导入：$fileName"
-            val result = service?.callAttr("import_json", content, fileName)?.toString()
-                ?: "服务未启动"
-            output.text = "开奖数据导入结果\n$result\n\n可点击“数据状态”查看导入后的总期数。"
-        } catch (e: Exception) {
-            output.text = "导入失败：\n" + e.toString() + "\n原有数据未被覆盖。"
-        }
+            runOnUiThread { output.text = message }
+        }.start()
     }
 
 
