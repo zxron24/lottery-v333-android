@@ -70,6 +70,19 @@ class ImportServiceTests(unittest.TestCase):
         self.assertEqual(rows[0]["date"], "2026-03-21 21:30:00")
         self.assertEqual(rows[1]["date"], "")
 
+    def test_validate_data_reports_missing_dates_without_failing_valid_draws(self):
+        csv_text = (
+            "期号,号码1,号码2,号码3,号码4,号码5,号码6,特别号\\n"
+            "081,04,14,15,35,36,41,17\\n"
+            "082,03,21,25,33,37,41,27\\n"
+        )
+        imported = service.import_payload(csv_text, "draws.csv")
+        self.assertTrue(imported["ok"], imported)
+        report = service.validate_data()
+        self.assertTrue(report["ok"], report)
+        self.assertEqual(report["missing_date_count"], 2)
+        self.assertIn("未伪造日期", report["message"])
+
     def test_import_invalid_nonempty_date_is_rejected_atomically(self):
         csv_text = (
             "期号,开奖日期,号码1,号码2,号码3,号码4,号码5,号码6,特别号\n"
