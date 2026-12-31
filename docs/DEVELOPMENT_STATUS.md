@@ -6,7 +6,7 @@
 
 **阶段：第一阶段基础功能整合与验证；CI 模拟器验收通过，固定签名发布与旧数据迁移仍未完成。**
 
-最近一次 Android CI：GitHub Actions run `52789877135`，提交 `cf419564d97c052974d9f5f1da6231033d456f7b`，结果 Success。Python 测试、Debug / x86_64 构建、模拟器安装启动、截图上传均通过；另用一次性 CI 密钥实际执行 `assembleRelease`，Release 签名构建验证通过。
+最近一次 Android CI：GitHub Actions run `52890677026`，提交 `bd346335b257e51ffc491dff75c94dad036305ee`，结果 Success。Python 测试、Debug / x86_64 构建、模拟器安装启动、截图上传均通过；使用一次性 CI 密钥执行 `assembleRelease`，并通过 `apksigner verify` 签名校验。临时 APK 未上传、不可作为正式安装包。
 
 | 项目 | 状态 | 说明 |
 |---|---|---|
@@ -21,7 +21,7 @@
 | Pydroid 旧数据迁移工具 | 已提交并有测试 | 只读导出历史、预测、权重、研究台账及备份目录；需要在旧数据所在设备运行并验证实际文件 |
 | 新应用包名 | 已调整 | `com.zxron24.lottery.v3333`，用于与旧包并行安装，避免要求卸载旧版 |
 | 固定签名 Gradle 配置 | 已提交 | Release 构建必须提供固定 keystore 和四项环境变量 |
-| Release 签名 CI 检查 | 已验证通过 | run `52789877135` 使用一次性 CI 密钥成功执行 `assembleRelease`；临时 APK 不上传、不交付 |
+| Release 签名 CI 检查 | 已验证通过 | run `52890677026` 使用一次性 CI 密钥成功执行 `assembleRelease`，并通过 `apksigner verify`；临时 APK 不上传、不交付 |
 | 正式固定签名 APK | 未生成 | 需要用户在 GitHub Actions Secrets 配置个人固定 keystore；不得把私钥提交到公开仓库 |
 | 实体 Android 手机验收 | 未完成 | 固定签名及迁移方案完成后再安装验证 |
 
