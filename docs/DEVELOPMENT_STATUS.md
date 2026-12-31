@@ -1,12 +1,12 @@
 # 开发进度（持续更新）
 
-最后更新：2026-12-31（流式恢复改造及CI #121验证通过）
+最后更新：2026-12-31（主线程后台化修复及CI #124验证通过）
 
 ## 当前状态
 
 **阶段：第一阶段基础功能整合与验证；正式固定签名 APK 已由 CI 成功构建，证书指纹与用户本地 keystore 完全一致；旧数据迁移与实体手机验收仍未完成。**
 
-最近一次 Android CI：run `52901968424`（#121），结果 Success。核心引擎 25 项测试、服务层 41 项测试全部通过（共 66 项）；流式 ZIP 恢复、Pydroid 迁移、CSV/JSON 导入、预测服务、统计服务相关测试均通过。Android Debug / x86_64 构建成功，模拟器启动检查通过，正式固定签名 Release APK 构建和上传成功。\n\n此前 Android CI：run `52898539692`（#118），提交 `d3d2c9d4d0d4fe579a421ffc2f6efc9b2a88c507`，结果 Success。Chaquopy ARM64 / x86_64 依赖安装成功；Android Debug / x86_64 构建成功；模拟器安装启动及日志检查通过，未发现 FATAL EXCEPTION、UnsatisfiedLinkError、ModuleNotFoundError 或 ImportError。正式固定签名 Release APK 已构建并上传 artifact `lottery-v3333-android-signed-release`（artifact ID `18302826185`）；`apksigner verify` 通过。
+最近一次 Android CI：run `52905158843`（#124），结果 Success，提交 `08f465b0e6fca5a98144f93132c82734eae6d4cb`。核心引擎 25 项测试、服务层 41 项测试全部通过（共 66 项）；Android Debug / x86_64 构建成功，模拟器安装启动成功，正式固定签名 Release APK 构建、签名验证及上传成功。APK 证书 SHA-256 与用户本地 JKS 指纹一致。此次修复将 Python 启动、初始化、状态/数据读取及服务调用统一移至单线程后台执行器，避免在 Android UI 主线程执行 Python 和数据读取。该项已通过 CI，但实体手机响应和生命周期行为仍待真机验收。\n\n此前 Android CI：run `52898539692`（#118），提交 `d3d2c9d4d0d4fe579a421ffc2f6efc9b2a88c507`，结果 Success。Chaquopy ARM64 / x86_64 依赖安装成功；Android Debug / x86_64 构建成功；模拟器安装启动及日志检查通过，未发现 FATAL EXCEPTION、UnsatisfiedLinkError、ModuleNotFoundError 或 ImportError。正式固定签名 Release APK 已构建并上传 artifact `lottery-v3333-android-signed-release`（artifact ID `18302826185`）；`apksigner verify` 通过。
 
 | 项目 | 状态 | 说明 |
 |---|---|---|
