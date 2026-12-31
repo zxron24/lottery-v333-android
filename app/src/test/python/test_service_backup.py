@@ -23,6 +23,36 @@ class BackupRestoreTests(unittest.TestCase):
         self.temp.cleanup()
         service._DATA_DIR = None
 
+    def test_initialize_binds_all_engine_data_paths_to_app_private_directory(self):
+        expected = {
+            "BASE_DIR": self.temp.name,
+            "HISTORY_FILE": "lottery_history_v33.json",
+            "PRED_FILE": "prediction_records_v33.json",
+            "CONFIG_FILE": "system_config_v33.json",
+            "WEIGHTS_FILE": "weights_official.json",
+            "REPORT_FILE": "model_audit_report_v33.json",
+            "BACKUP_DIR": "lottery_backup_v33",
+            "BAYES_REPORT_FILE": "bayes_research_report_v33.json",
+            "V3_AUTO_REPORT_FILE": "auto_learning_report_v33.json",
+            "AUTO_META_FILE": "auto_data_source_v333.json",
+            "AUTO_CONFLICT_FILE": "auto_data_conflicts_v333.json",
+            "RESEARCH_FILE": "weights_research.json",
+            "CANDIDATE_FILE": "weights_candidate.json",
+            "LEDGER": "blind_ledger.jsonl",
+        }
+        for attribute, relative in expected.items():
+            actual = getattr(engine, attribute)
+            wanted = relative if attribute == "BASE_DIR" else os.path.join(self.temp.name, relative)
+            self.assertEqual(os.path.abspath(actual), os.path.abspath(wanted), attribute)
+
+    def test_initialize_keeps_legacy_history_fallback_inside_app_private_directory(self):
+        legacy = os.path.join(self.temp.name, "lottery_history_v32.json")
+        with open(legacy, "w", encoding="utf-8") as stream:
+            json.dump([self._row()], stream)
+        service.initialize(self.temp.name)
+        self.assertEqual(engine.SOURCE_HISTORY_FILE, legacy)
+        self.assertEqual([row["issue"] for row in engine.load_history()], [2026001])
+
     def _row(self, issue=2026001):
         return {
             "issue": issue, "date": "2026-01-01",
