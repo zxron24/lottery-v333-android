@@ -1,12 +1,12 @@
 # 开发进度（持续更新）
 
-最后更新：2026-12-31（备份恢复回滚修复及回归测试通过）
+最后更新：2026-12-31（流式恢复改造及CI #121验证通过）
 
 ## 当前状态
 
 **阶段：第一阶段基础功能整合与验证；正式固定签名 APK 已由 CI 成功构建，证书指纹与用户本地 keystore 完全一致；旧数据迁移与实体手机验收仍未完成。**
 
-最近一次 Android CI：run `52898539692`（#118），提交 `d3d2c9d4d0d4fe579a421ffc2f6efc9b2a88c507`，结果 Success。Chaquopy ARM64 / x86_64 依赖安装成功；Android Debug / x86_64 构建成功；模拟器安装启动及日志检查通过，未发现 FATAL EXCEPTION、UnsatisfiedLinkError、ModuleNotFoundError 或 ImportError。正式固定签名 Release APK 已构建并上传 artifact `lottery-v3333-android-signed-release`（artifact ID `18302826185`）；`apksigner verify` 通过。
+最近一次 Android CI：run `52901968424`（#121），结果 Success。核心引擎 25 项测试、服务层 41 项测试全部通过（共 66 项）；流式 ZIP 恢复、Pydroid 迁移、CSV/JSON 导入、预测服务、统计服务相关测试均通过。Android Debug / x86_64 构建成功，模拟器启动检查通过，正式固定签名 Release APK 构建和上传成功。\n\n此前 Android CI：run `52898539692`（#118），提交 `d3d2c9d4d0d4fe579a421ffc2f6efc9b2a88c507`，结果 Success。Chaquopy ARM64 / x86_64 依赖安装成功；Android Debug / x86_64 构建成功；模拟器安装启动及日志检查通过，未发现 FATAL EXCEPTION、UnsatisfiedLinkError、ModuleNotFoundError 或 ImportError。正式固定签名 Release APK 已构建并上传 artifact `lottery-v3333-android-signed-release`（artifact ID `18302826185`）；`apksigner verify` 通过。
 
 | 项目 | 状态 | 说明 |
 |---|---|---|
@@ -60,7 +60,7 @@ CI run `52896581228` 已从正式 Release APK 提取证书指纹并与上述值�
 - 机器学习模型状态和机器人学习状态只读查看。
 - 完整 ZIP 备份导出与恢复入口。
 
-## 最新修复记录\n\n- CI run `52898539692`（#118）已完成 Success；正式固定签名 Release artifact ID `18302826185`，Debug artifact ID `18303340961`，模拟器截图 artifact ID `18302184678`。ARM64 / x86_64 Chaquopy 依赖安装及 APK 构建成功，模拟器启动和关键崩溃日志检查通过。\n- `service.py`：修正恢复事务的回滚登记顺序。只有旧文件成功移动至回滚目录后，才记录该旧文件的回滚项，避免移动失败时误删原文件。\n- `test_service_backup.py`：新增模拟第一次 `os.replace` 失败的故障注入测试，验证恢复返回失败且原历史文件哈希不变。\n- CI run `52897759531`：核心测试 25/25、服务层测试 39/39 通过；新增回归测试通过；Android Debug、x86_64 和模拟器启动通过；固定签名 Release 构建及证书指纹核验通过。\n\n## 尚未完成的原计划工作
+## 最新修复记录\n\n- CI run `52901968424`（#121）成功：核心测试 25/25、服务层测试 41/41，共 66 项通过；包括流式恢复、Pydroid 迁移、导入、预测与统计测试。Debug / x86_64 和正式固定签名 Release 构建通过。\n- CI run `52898539692`（#118）已完成 Success；正式固定签名 Release artifact ID `18302826185`，Debug artifact ID `18303340961`，模拟器截图 artifact ID `18302184678`。ARM64 / x86_64 Chaquopy 依赖安装及 APK 构建成功，模拟器启动和关键崩溃日志检查通过。\n- `service.py`：修正恢复事务的回滚登记顺序。只有旧文件成功移动至回滚目录后，才记录该旧文件的回滚项，避免移动失败时误删原文件。\n- `test_service_backup.py`：新增模拟第一次 `os.replace` 失败的故障注入测试，验证恢复返回失败且原历史文件哈希不变。\n- CI run `52897759531`：核心测试 25/25、服务层测试 39/39 通过；新增回归测试通过；Android Debug、x86_64 和模拟器启动通过；固定签名 Release 构建及证书指纹核验通过。\n\n## 尚未完成的原计划工作
 
 1. 第一阶段：真机导入、同步、备份恢复、数据完整性和异常处理验收。
 2. 第二阶段：真实开奖同步后的预测自动核对与下一期记录闭环全面验收。
