@@ -178,6 +178,26 @@ class BackupRestoreTests(unittest.TestCase):
             self.assertTrue(os.path.isfile(source_path))
             self.assertFalse(os.path.exists(archive_path))
 
+    def test_pydroid_migration_rejects_boolean_and_fractional_numbers(self):
+        invalid_rows = []
+        for field, value in (("special", True), ("special", 7.5),
+                             ("main", [1, 2, 3, 4, 5, True]),
+                             ("main", [1, 2, 3, 4, 5, 6.5])):
+            row = self._row()
+            row[field] = value
+            invalid_rows.append(row)
+
+        for index, row in enumerate(invalid_rows):
+            with self.subTest(index=index), tempfile.TemporaryDirectory() as source_dir, tempfile.TemporaryDirectory() as output_dir:
+                source_path = os.path.join(source_dir, "lottery_history_v32.json")
+                with open(source_path, "w", encoding="utf-8") as stream:
+                    json.dump([row], stream)
+                archive_path = os.path.join(output_dir, "invalid-number.zip")
+                with self.assertRaisesRegex(ValueError, "号码不是整数"):
+                    legacy_migration.export_pydroid_backup(source_dir, archive_path)
+                self.assertTrue(os.path.isfile(source_path))
+                self.assertFalse(os.path.exists(archive_path))
+
     def test_pydroid_migration_rejects_malformed_json_before_creating_archive(self):
         with tempfile.TemporaryDirectory() as source_dir, tempfile.TemporaryDirectory() as output_dir:
             source_path = os.path.join(source_dir, "lottery_history_v32.json")
