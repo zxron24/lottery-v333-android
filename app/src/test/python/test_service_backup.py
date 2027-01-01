@@ -299,6 +299,55 @@ class BackupRestoreTests(unittest.TestCase):
             service.export_backup_file(backup_path)
         self.assertFalse(os.path.exists(backup_path))
 
+    def test_streamed_export_refuses_existing_nonempty_target_without_deleting_it(self):
+        engine.save_history([self._row()])
+        with tempfile.TemporaryDirectory() as output_dir:
+            backup_path = os.path.join(output_dir, "existing-backup.zip")
+            original = b"previous valid backup must survive"
+            with open(backup_path, "wb") as stream:
+                stream.write(original)
+            with patch("service.zipfile.ZipFile") as writer:
+                with self.assertRaisesRegex(ValueError, "拒绝覆盖"):
+                    service.export_backup_file(backup_path)
+                writer.assert_not_called()
+            with open(backup_path, "rb") as stream:
+                self.assertEqual(stream.read(), original)
+
+    def test_streamed_export_accepts_empty_android_temp_placeholder(self):
+        engine.save_history([self._row()])
+        with tempfile.TemporaryDirectory() as output_dir:
+            backup_path = os.path.join(output_dir, "android-created-empty.zip")
+            open(backup_path, "wb").close()
+            result = service.export_backup_file(backup_path)
+            self.assertTrue(result["ok"], result)
+            self.assertGreater(os.path.getsize(backup_path), 0)
+            with zipfile.ZipFile(backup_path, "r") as archive:
+                self.assertIn("manifest.json", archive.namelist())
+
+    def test_streamed_export_failure_preserves_empty_placeholder_and_cleans_temp(self):
+        engine.save_history([self._row()])
+        with tempfile.TemporaryDirectory() as output_dir:
+            backup_path = os.path.join(output_dir, "empty-placeholder.zip")
+            open(backup_path, "wb").close()
+            with patch("service.zipfile.ZipFile", side_effect=OSError("simulated ZIP failure")):
+                with self.assertRaisesRegex(OSError, "simulated ZIP failure"):
+                    service.export_backup_file(backup_path)
+            self.assertTrue(os.path.isfile(backup_path))
+            self.assertEqual(os.path.getsize(backup_path), 0)
+            self.assertFalse(any(name.startswith(".lottery-export-") for name in os.listdir(output_dir)))
+
+    def test_streamed_export_rejects_symlink_parent_into_data_directory(self):
+        engine.save_history([self._row()])
+        with tempfile.TemporaryDirectory() as outside_dir:
+            link = os.path.join(outside_dir, "data-link")
+            try:
+                os.symlink(self.temp.name, link)
+            except (OSError, NotImplementedError):
+                self.skipTest("symlinks are unavailable on this platform")
+            with self.assertRaisesRegex(ValueError, "应用数据目录之外"):
+                service.export_backup_file(os.path.join(link, "backup.zip"))
+            self.assertFalse(os.path.exists(os.path.join(self.temp.name, "backup.zip")))
+
     def test_restore_from_private_file_round_trip(self):
         engine.save_history([self._row()])
         encoded = service.export_backup_base64()
