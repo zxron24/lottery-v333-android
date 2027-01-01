@@ -45,6 +45,47 @@ class BackupRestoreTests(unittest.TestCase):
             wanted = relative if attribute == "BASE_DIR" else os.path.join(self.temp.name, relative)
             self.assertEqual(os.path.abspath(actual), os.path.abspath(wanted), attribute)
 
+    def test_engine_real_file_io_stays_inside_app_private_directory(self):
+        with tempfile.TemporaryDirectory() as external_dir:
+            sentinel = os.path.join(external_dir, "must-not-be-touched.txt")
+            with open(sentinel, "w", encoding="utf-8") as stream:
+                stream.write("outside sentinel")
+            service.initialize(self.temp.name)
+
+            history = [self._row()]
+            predictions = [{
+                "issue": 2026002, "numbers": list(range(1, 13)),
+                "zodiacs": ["鼠", "牛", "虎", "兔", "龙", "蛇"],
+            }]
+            engine.save_history(history)
+            engine.save_predictions(predictions)
+            engine.safe_save(engine.WEIGHTS_FILE, {"weights": {"bayes": 0.25}})
+            engine.safe_save(engine.CONFIG_FILE, {"mode": "isolation-test"})
+            engine.safe_save(engine.REPORT_FILE, {"audit": "isolation-test"})
+
+            self.assertEqual(engine.load_history(), history)
+            self.assertEqual(engine.load_predictions(), predictions)
+            with open(engine.WEIGHTS_FILE, "r", encoding="utf-8") as stream:
+                self.assertEqual(json.load(stream), {"weights": {"bayes": 0.25}})
+            with open(engine.CONFIG_FILE, "r", encoding="utf-8") as stream:
+                self.assertEqual(json.load(stream), {"mode": "isolation-test"})
+            with open(engine.REPORT_FILE, "r", encoding="utf-8") as stream:
+                self.assertEqual(json.load(stream), {"audit": "isolation-test"})
+
+            for attribute in (
+                "HISTORY_FILE", "PRED_FILE", "WEIGHTS_FILE", "CONFIG_FILE",
+                "REPORT_FILE", "BACKUP_DIR", "BAYES_REPORT_FILE",
+                "V3_AUTO_REPORT_FILE", "AUTO_META_FILE", "AUTO_CONFLICT_FILE",
+                "RESEARCH_FILE", "CANDIDATE_FILE", "LEDGER",
+            ):
+                configured = os.path.abspath(getattr(engine, attribute))
+                self.assertEqual(os.path.commonpath([self.temp.name, configured]),
+                                 os.path.abspath(self.temp.name), attribute)
+
+            with open(sentinel, "r", encoding="utf-8") as stream:
+                self.assertEqual(stream.read(), "outside sentinel")
+            self.assertEqual(os.listdir(external_dir), ["must-not-be-touched.txt"])
+
     def test_initialize_keeps_legacy_history_fallback_inside_app_private_directory(self):
         legacy = os.path.join(self.temp.name, "lottery_history_v32.json")
         with open(legacy, "w", encoding="utf-8") as stream:
