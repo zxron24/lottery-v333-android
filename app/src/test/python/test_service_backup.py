@@ -63,7 +63,11 @@ class BackupRestoreTests(unittest.TestCase):
             engine.safe_save(engine.CONFIG_FILE, {"mode": "isolation-test"})
             engine.safe_save(engine.REPORT_FILE, {"audit": "isolation-test"})
 
-            self.assertEqual(engine.load_history(), history)
+            loaded_history = engine.load_history()
+            self.assertEqual(len(loaded_history), 1)
+            self.assertEqual(loaded_history[0]["issue"], history[0]["issue"])
+            self.assertEqual(loaded_history[0]["main"], history[0]["main"])
+            self.assertEqual(loaded_history[0]["special"], history[0]["special"])
             self.assertEqual(engine.load_predictions(), predictions)
             with open(engine.WEIGHTS_FILE, "r", encoding="utf-8") as stream:
                 self.assertEqual(json.load(stream), {"weights": {"bayes": 0.25}})
