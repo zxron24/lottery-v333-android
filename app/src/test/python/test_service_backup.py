@@ -209,7 +209,7 @@ class BackupRestoreTests(unittest.TestCase):
             self.assertTrue(os.path.isfile(source_path))
             self.assertFalse(os.path.exists(archive_path))
 
-    def test_pydroid_migration_failure_preserves_existing_output_backup(self):
+    def test_pydroid_migration_refuses_to_overwrite_existing_backup(self):
         with tempfile.TemporaryDirectory() as source_dir, tempfile.TemporaryDirectory() as output_dir:
             source_path = os.path.join(source_dir, "lottery_history_v32.json")
             with open(source_path, "w", encoding="utf-8") as stream:
@@ -219,12 +219,30 @@ class BackupRestoreTests(unittest.TestCase):
             with open(archive_path, "wb") as stream:
                 stream.write(original)
 
+            with patch("legacy_migration.zipfile.ZipFile") as zip_writer:
+                with self.assertRaisesRegex(ValueError, "已存在"):
+                    legacy_migration.export_pydroid_backup(source_dir, archive_path)
+                zip_writer.assert_not_called()
+
+            with open(archive_path, "rb") as stream:
+                self.assertEqual(stream.read(), original)
+            self.assertEqual(
+                [name for name in os.listdir(output_dir) if name.startswith(".lottery-migration-")],
+                [],
+            )
+
+    def test_pydroid_migration_archive_failure_leaves_no_partial_output(self):
+        with tempfile.TemporaryDirectory() as source_dir, tempfile.TemporaryDirectory() as output_dir:
+            source_path = os.path.join(source_dir, "lottery_history_v32.json")
+            with open(source_path, "w", encoding="utf-8") as stream:
+                json.dump([self._row()], stream)
+            archive_path = os.path.join(output_dir, "new-backup.zip")
+
             with patch("legacy_migration.zipfile.ZipFile", side_effect=OSError("simulated archive failure")):
                 with self.assertRaisesRegex(OSError, "simulated archive failure"):
                     legacy_migration.export_pydroid_backup(source_dir, archive_path)
 
-            with open(archive_path, "rb") as stream:
-                self.assertEqual(stream.read(), original)
+            self.assertFalse(os.path.exists(archive_path))
             self.assertEqual(
                 [name for name in os.listdir(output_dir) if name.startswith(".lottery-migration-")],
                 [],
