@@ -2,7 +2,7 @@ name: Android build validation
 on:
   workflow_dispatch:
   push:
-    branches: [ main, v333-unified ] # validate the unified acceptance branch and streamed backup safety tests
+    branches: [ main, v333-unified ] # validate the unified acceptance branch and backup rollback recovery tests
 concurrency:
   group: android-validation-${{ github.ref }}
   cancel-in-progress: true
