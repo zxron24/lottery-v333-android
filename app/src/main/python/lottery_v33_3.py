@@ -17,6 +17,7 @@ V3.2功能：
 """
 
 import os
+import numbers
 import json
 import csv
 import math
@@ -26,8 +27,8 @@ import time
 from datetime import datetime, timedelta
 from collections import Counter, defaultdict
 
-APP_TITLE = "新澳门六合彩智能分析系统 V3.3.3 回测透明化版"
-VERSION = "V3.2"
+VERSION = "V3.3.3-修复候选版"
+APP_TITLE = "新澳门六合彩智能分析系统 V3.3.3 修复候选版"
 BASE_DIR = os.path.dirname(os.path.abspath(__file__))
 SOURCE_HISTORY_FILE = os.path.join(BASE_DIR, "lottery_history.json")
 HISTORY_FILE = os.path.join(BASE_DIR, "lottery_history_v32.json")
@@ -213,16 +214,6 @@ def next_draw_date(rows, next_issue):
     return datetime.now().replace(hour=21, minute=30, second=0, microsecond=0)
 
 
-def zodiac_for_number(number, date_value):
-    d = parse_date(date_value) or datetime.now()
-    # 2月4日为立春近似切换日；交节时刻附近需按官方历书校准。
-    year = d.year if (d.month > 2 or (d.month == 2 and d.day >= 4)) else d.year - 1
-    base = BASE_NUMBER_ZODIAC.get(int(number), "")
-    if not base:
-        return ""
-    return ZODIAC_ORDER[(ZODIAC_ORDER.index(base) + year - 2026) % 12]
-
-
 def normalize_scores(scores):
     vals = {n: max(0.0, float(scores.get(n, 0.0))) for n in range(1, 50)}
     total = sum(vals.values())
@@ -306,7 +297,7 @@ def bayesian_prequential_backtest(rows, min_train=60, max_folds=200, quiet=False
               "note": "仅研究比较；未自动加入正式融合权重。较低LogLoss/Brier较好。"}
     safe_save(BAYES_REPORT_FILE, report)
     if not quiet:
-        print("\n========== V3.2 贝叶斯独立滚动盲测 ==========")
+        print("\n========== V3.3.3 贝叶斯独立滚动盲测 ==========")
         print("有效测试期数：", done, "；期号范围：", report["start_issue"], "—", report["end_issue"])
         for name, item in methods.items():
             print("%s：LogLoss=%.5f；Brier=%.5f；12码命中=%s/%s" %
@@ -613,10 +604,10 @@ def audit_chi_square(rows):
 
 
 def show_model_audit(rows):
-    print("\n========== V3.2 统一模型训练审计 ==========")
+    print("\n========== V3.3.3 统一模型训练审计 ==========")
     print("历史样本：%s期；训练目标：每期实际特码(01—49)。" % len(rows))
     print("统计模型：贝叶斯Dirichlet平滑、近期窗口频率、一阶马尔科夫。")
-    print("融合方式：V3.2加权名次融合；每个成功训练的机器学习模型单独参与。")
+    print("融合方式：V3.3.3加权名次融合；每个成功训练的机器学习模型单独参与。")
     print("机器学习：")
     parts, details, msg = v31_component_scores(rows)
     if details:
@@ -627,7 +618,7 @@ def show_model_audit(rows):
     else:
         print("  未训练：", msg)
         print("  最终评分将使用贝叶斯、近期频率和马尔科夫，不会伪称机器学习已运行。")
-    print("V3.2当前融合权重：", v31_weights(parts))
+    print("V3.3.3当前融合权重：", v31_weights(parts))
     audit_chi_square(rows)
     print("马尔科夫：基于上期特码的号码转移及单双/大小/波色状态转移；小样本转移已向总体概率收缩。")
 
@@ -691,7 +682,7 @@ def make_prediction(rows, save=True):
         return None
     target = next_issue_id(rows)
     draw_date = next_draw_date(rows, target)
-    print("\n正在运行V3.2统一预测引擎，请稍候……")
+    print("\n正在运行V3.3.3统一预测引擎，请稍候……")
     parts, ml_detail, ml_msg = v31_component_scores(rows)
     weights = v31_weights(parts)
     scores = combine_ranked_components(parts, weights)
@@ -702,7 +693,7 @@ def make_prediction(rows, save=True):
     top_z = sorted(zodiac_scores, key=lambda z: (-zodiac_scores[z], z))[:6]
     chi = chi_square_report(rows)
     model_names = list(ml_detail.keys())
-    model_label = "V3.2统计模型名次融合"
+    model_label = "V3.3.3统计模型名次融合"
     if model_names:
         model_label += "＋独立机器学习模型(" + "、".join(model_names) + ")"
     else:
@@ -732,7 +723,7 @@ def make_prediction(rows, save=True):
         else:
             preds.append(rec)
             save_predictions(preds)
-    print("\n========== V3.2 下一期预测候选 ==========")
+    print("\n========== V3.3.3 下一期预测候选 ==========")
     print("目标期号：", pred_issue(rec) or target)
     print("预计开奖：", rec.get("date", draw_date), "（北京时间）")
     print("12码：", " ".join("%02d" % int(n) for n in rec.get("numbers", rec.get("12码", []))))
@@ -744,7 +735,7 @@ def make_prediction(rows, save=True):
     print("融合算法：加权名次融合（不是把不同模型的原始分数直接相加）")
     print("本期保存预测版本：", rec.get("version", "旧版"))
     if preserved_existing:
-        print("盲测保护：展示的是原先保存的预测；本次V3.2试算不会覆盖它。")
+        print("盲测保护：展示的是原先保存的预测；本次V3.3.3试算不会覆盖它。")
     print("判定规则：12码只核对特码；平码命中不计入12码成绩。")
     print("说明：模型名次是排序指标，不是单号中奖概率；开奖结果具有随机性。")
     return rec
@@ -941,12 +932,13 @@ def binom_p_value(hits, total, p):
 import hashlib, sys, tempfile, unittest, urllib.request, urllib.error
 from datetime import timezone, timedelta, datetime
 
-VERSION = "V3.3"
 BLIND_N, BLIND_ALPHA, BLIND_P0, BLIND_P1 = 429, 0.05, 12 / 49, 0.30
 CN = timezone(timedelta(hours=8))
-# 立春公历日期（北京时间）；采用日期级规则：立春当天即换年
-LICHUN = {2015:4,2016:4,2017:3,2018:4,2019:4,2020:4,2021:3,2022:4,2023:4,
-          2024:4,2025:3,2026:4,2027:4,2028:4,2029:3,2030:4}
+# 农历正月初一对应的公历日期 (月, 日)；当天起换生肖年
+CNY = {2015:(2,19),2016:(2,8),2017:(1,28),2018:(2,16),2019:(2,5),2020:(1,25),
+       2021:(2,12),2022:(2,1),2023:(1,22),2024:(2,10),2025:(1,29),2026:(2,17),
+       2027:(2,6),2028:(1,26),2029:(2,13),2030:(2,3),
+       2031:(1,23),2032:(2,11),2033:(1,31),2034:(2,19),2035:(2,8)}
 
 def set_dir(d):
     g = globals()
@@ -958,18 +950,19 @@ def set_dir(d):
              BAYES_REPORT_FILE=j("bayes_research_report_v33.json"),
              RESEARCH_FILE=j("weights_research.json"), CANDIDATE_FILE=j("weights_candidate.json"),
              WEIGHTS_FILE=j("weights_official.json"), LEDGER=j("blind_ledger.jsonl"),
-             AUTO_META_FILE=j("auto_data_source_v332.json"))
+             AUTO_META_FILE=j("auto_data_source_v332.json"),
+             CONFIG_FILE=j("system_config_v32.json"),
+             REPORT_FILE=j("model_audit_report_v32.json"),
+             V3_AUTO_REPORT_FILE=j("auto_learning_report_v32.json"),
+             AUTO_CONFLICT_FILE=j("auto_data_conflicts_v332.json"))
 
 def zodiac_for_number(number, date_value):
     d = parse_date(date_value)
     if d is None: raise ValueError("开奖日期缺失，禁止生肖计算")
-    if d.year not in LICHUN: raise ValueError("缺少%s年立春日期" % d.year)
-    new = (d.month, d.day) >= (2, LICHUN[d.year])
-    # 立春时刻晚于21:30的年份：当天开奖仍属上一生肖年
-    late = {2017: (23, 34), 2021: (22, 59), 2025: (22, 10)}
-    if (d.month, d.day) == (2, LICHUN[d.year]) and d.year in late and (d.hour, d.minute) < late[d.year]:
-        new = False
-    year = d.year if new else d.year - 1
+    if isinstance(number, bool) or not isinstance(number, numbers.Integral) or not 1 <= number <= 49:
+        raise ValueError("号码必须为1—49整数")
+    if d.year not in CNY: raise ValueError("缺少%s年春节日期" % d.year)
+    year = d.year if (d.month, d.day) >= CNY[d.year] else d.year - 1
     return ZODIAC_ORDER[(ZODIAC_ORDER.index(BASE_NUMBER_ZODIAC[int(number)]) + year - 2026) % 12]
 
 def check_dates(rows):
@@ -1072,7 +1065,7 @@ def run_backtest_diagnostic(rows, folds=30, weights=None):
     p_value = binom_p_value(hits, n, BLIND_P0)
     ci = wilson(hits, n) if n else (0.0, 0.0)
     report = {
-        "version": "V3.3.3-diagnostic",
+        "version": VERSION + "-diagnostic",
         "method": "expanding-window walk-forward; each fold trains only on rows before target",
         "folds": n,
         "hits": hits,
@@ -1172,6 +1165,11 @@ def _atomic_write(path, data):
             try: os.remove(tmp)
             except OSError: pass
 
+def blind_sample_count(recs):
+    """只有 result/missed 计入样本；correction 是审计事件。"""
+    return sum(r.get("type") in ("result", "missed") for r in recs)
+
+
 def ledger_read():
     out, prev = [], ""
     if os.path.exists(LEDGER):
@@ -1242,7 +1240,7 @@ def run_blind_test(rows, issue, draw_time=None, now=None):
     if not exp: raise ValueError("尚未开始实验")
     if code_hash() != exp["code"] or env_versions() != exp["env"]:
         raise ValueError("代码或依赖版本已改变")
-    if sum(r["type"] != "pred" for r in recs) >= exp["n"]: raise ValueError("实验已结束")
+    if blind_sample_count(recs) >= exp["n"]: raise ValueError("实验已结束")
     check_history(rows, exp, recs)
     due = scheduled_draw(rows)
     if draw_time and draw_time != due: raise ValueError("开奖时间由程序推定，不接受手填")
@@ -1263,12 +1261,12 @@ def verify_blind_test(issue, special, now=None, row=None):
     if not exp or issue <= exp["after_issue"]: return
     if not isinstance(special, int) or not 1 <= special <= 49: raise ValueError("特码须为1—49整数")
     row = row or {"issue": issue, "date": "", "main": [], "special": special}
-    done = [r for r in recs if r["type"] != "pred"]
+    done = [r for r in recs if r["type"] in ("result", "missed")]
     old = next((r for r in done if r["issue"] == issue), None)
     if old:
         if old["draw_hash"] == history_hash([row]): return  # 重试：放行补写历史
         raise ValueError("与台账已核验的开奖内容不一致")
-    if len(done) >= exp["n"]: return  # 实验结束后照常录历史
+    if blind_sample_count(recs) >= exp["n"]: return  # 实验结束后照常录历史
     pred = next((r for r in recs if r["type"] == "pred" and r["issue"] == issue), None)
     now = now or datetime.now(CN)
     if pred and now < datetime.fromisoformat(pred["draw_time"]): raise ValueError("未到开奖时间")
@@ -1808,7 +1806,6 @@ def startup_auto_update():
 
 class MultiStart(RuntimeError): pass
 DRAW_HM = (21, 30)
-VERSION = "V3.3.2-AUTO"
 
 class Tests(unittest.TestCase):
     def setUp(self):
@@ -1866,11 +1863,16 @@ class Tests(unittest.TestCase):
         self.assertAlmostEqual(binom_p_value(5, 5, .5), 1/32)
         for bad in ((-1, 5, .5), (6, 5, .5), (0, 0, .5), (1, 5, 2)):
             self.assertRaises(ValueError, binom_p_value, *bad)
-    def test_lichun(self):
+    def test_lunar_new_year(self):
         z = lambda d: zodiac_for_number(1, d)
-        self.assertEqual((z("2026-02-03"), z("2026-02-04"), z("2026-02-05")), ("蛇", "马", "马"))
-        self.assertEqual((z("2025-02-03"), z("2025-02-04")), ("龙", "蛇"))
-        self.assertEqual((z("2024-02-29"), z("2027-01-01"), z("2030-02-04")), ("龙", "马", "狗"))
+        for y, (m, day) in CNY.items():
+            first = datetime(y, m, day)
+            index = lambda k: ZODIAC_ORDER[(ZODIAC_ORDER.index(BASE_NUMBER_ZODIAC[1]) + k - 2026) % 12]
+            got = [z((first + timedelta(days=n)).strftime("%Y-%m-%d")) for n in (-1, 0, 1)]
+            self.assertEqual(got, [index(y - 1), index(y), index(y)], y)
+        self.assertEqual((z("2026-02-16"), z("2026-02-17"), z("2027-02-05"), z("2027-02-06")), ("蛇", "马", "马", "羊"))
+        self.assertRaises(ValueError, z, "")
+        self.assertRaises(ValueError, z, "2040-03-01")
         self.assertRaises(ValueError, z, "")
         self.assertRaises(ValueError, z, "2040-03-01")
     def test_no_leak_and_isolation(self):

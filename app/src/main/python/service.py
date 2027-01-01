@@ -63,11 +63,11 @@ def get_status():
     _ready()
     try:
         rows = _load()
-        return {"ok": True, "version": "V3.3.3", "records": len(rows),
+        return {"ok": True, "version": engine.VERSION, "records": len(rows),
                 "latest_issue": rows[-1]["issue"] if rows else None,
                 "message": "历史数据读取正常" if rows else "暂无历史数据，请先导入开奖数据"}
     except Exception as exc:
-        return {"ok": False, "version": "V3.3.3", "records": 0,
+        return {"ok": False, "version": engine.VERSION, "records": 0,
                 "latest_issue": None, "message": str(exc)}
 
 @_synchronized
