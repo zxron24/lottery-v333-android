@@ -14,6 +14,20 @@ class MergeTests(unittest.TestCase):
             self.assertRaises(ValueError, e.zodiac_for_number, bad, "2026-03-01")
         self.assertRaises(ValueError, e.zodiac_for_number, 1, "2036-03-01")
 
+    def test_boolean_numbers_are_rejected_before_integer_coercion(self):
+        base = {"issue": 2026001, "date": "2026-03-01",
+                "main": [1, 2, 3, 4, 5, 6], "special": 7}
+        self.assertIsNone(e.normalize_record(dict(base, special=True)))
+        self.assertIsNone(e.normalize_record(dict(base, main=[True, 2, 3, 4, 5, 6])))
+        with self.assertRaises(ValueError):
+            e.validate_record(dict(base, special=True))
+        with self.assertRaises(ValueError):
+            e.validate_record(dict(base, main=[True, 2, 3, 4, 5, 6])) 
+        with self.assertRaises(ValueError):
+            e.verify_blind_test(2026002, True)
+        with self.assertRaises(ValueError):
+            e.correct_draw([base], 2026001, True, "invalid bool test")
+
     def test_next_issue_2026365(self):
         rows = [{"issue": 2026365, "date": "2026-12-31 21:30:00"}]
         self.assertEqual(2027001, e.next_issue_id(rows))
