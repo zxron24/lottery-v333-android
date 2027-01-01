@@ -116,11 +116,11 @@ def normalize_record(obj):
         issue = to_int_issue(obj.get("issue", obj.get("期号")))
         main = obj.get("main", obj.get("numbers", obj.get("平码", [])))
         special_raw = obj.get("special", obj.get("特码"))
-        if isinstance(special_raw, bool):
+        if isinstance(special_raw, bool) or isinstance(special_raw, float):
             return None
         if isinstance(main, str):
             main = [x for x in main.replace("，", ",").replace(" ", ",").split(",") if x]
-        elif any(isinstance(x, bool) for x in main):
+        elif any(isinstance(x, bool) or isinstance(x, float) for x in main):
             return None
         main = [int(x) for x in main]
         special = int(special_raw)
@@ -133,8 +133,9 @@ def normalize_record(obj):
 
 
 def validate_record(r):
-    if isinstance(r["special"], bool) or any(isinstance(n, bool) for n in r["main"]):
-        raise ValueError("号码必须为整数，布尔值无效")
+    if (isinstance(r["special"], bool) or not isinstance(r["special"], numbers.Integral)
+            or any(isinstance(n, bool) or not isinstance(n, numbers.Integral) for n in r["main"])):
+        raise ValueError("号码必须为整数，布尔值及小数无效")
     vals = list(r["main"]) + [int(r["special"])]
     if len(r["main"]) != 6:
         raise ValueError("必须有6个平码")
