@@ -2,7 +2,7 @@ name: Android build validation
 on:
   workflow_dispatch:
   push:
-    branches: [ main ]
+    branches: [ main, v333-unified ]
 concurrency:
   group: android-validation-${{ github.ref }}
   cancel-in-progress: true
