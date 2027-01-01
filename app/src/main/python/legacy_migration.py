@@ -9,6 +9,7 @@ import io
 import json
 import os
 import stat
+import tempfile
 import zipfile
 
 BACKUP_FORMAT = "lottery-v3333-full-backup"
@@ -121,6 +122,8 @@ def export_pydroid_backup(source_dir, output_path):
         raise ValueError("Pydroid数据目录不存在")
     if os.path.commonpath([source_dir, output_path]) == source_dir:
         raise ValueError("备份文件不能写入源数据目录")
+    if os.path.lexists(output_path):
+        raise ValueError("备份输出文件已存在，为保护原文件拒绝覆盖")
     selected = {}
     for target, aliases in FILE_ALIASES.items():
         for alias in aliases:
@@ -158,11 +161,16 @@ def export_pydroid_backup(source_dir, output_path):
         raise ValueError("可迁移数据超过100MB限制")
     files = []
     written = 0
+    temporary_path = None
     try:
         parent = os.path.dirname(output_path)
         if not os.path.isdir(parent):
             raise ValueError("备份输出目录不存在")
-        with zipfile.ZipFile(output_path, "w", compression=zipfile.ZIP_DEFLATED) as archive:
+        fd, temporary_path = tempfile.mkstemp(
+            prefix=".lottery-migration-", suffix=".tmp", dir=parent
+        )
+        os.close(fd)
+        with zipfile.ZipFile(temporary_path, "w", compression=zipfile.ZIP_DEFLATED) as archive:
             for rel, full in sorted(entries.items()):
                 digest = hashlib.sha256()
                 size = 0
@@ -214,15 +222,21 @@ def export_pydroid_backup(source_dir, output_path):
             archive.writestr("manifest.json", json.dumps(
                 manifest, ensure_ascii=False, sort_keys=True
             ).encode("utf-8"))
-        if os.path.getsize(output_path) > MAX_BYTES:
+        if os.path.getsize(temporary_path) > MAX_BYTES:
             raise ValueError("压缩备份文件超过100MB限制")
+        # Never replace a pre-existing backup, including a symlink at the target.
+        if os.path.lexists(output_path):
+            raise ValueError("备份输出文件已存在，为保护原文件拒绝覆盖")
+        os.replace(temporary_path, output_path)
+        temporary_path = None
         return {"ok": True, "file_count": len(files),
                 "total_bytes": written, "output": output_path}
     except Exception:
-        try:
-            os.remove(output_path)
-        except OSError:
-            pass
+        if temporary_path:
+            try:
+                os.remove(temporary_path)
+            except OSError:
+                pass
         raise
 
 
