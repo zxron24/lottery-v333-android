@@ -209,6 +209,27 @@ class BackupRestoreTests(unittest.TestCase):
             self.assertTrue(os.path.isfile(source_path))
             self.assertFalse(os.path.exists(archive_path))
 
+    def test_pydroid_migration_failure_preserves_existing_output_backup(self):
+        with tempfile.TemporaryDirectory() as source_dir, tempfile.TemporaryDirectory() as output_dir:
+            source_path = os.path.join(source_dir, "lottery_history_v32.json")
+            with open(source_path, "w", encoding="utf-8") as stream:
+                json.dump([self._row()], stream)
+            archive_path = os.path.join(output_dir, "existing-backup.zip")
+            original = b"existing user backup must survive"
+            with open(archive_path, "wb") as stream:
+                stream.write(original)
+
+            with patch("legacy_migration.zipfile.ZipFile", side_effect=OSError("simulated archive failure")):
+                with self.assertRaisesRegex(OSError, "simulated archive failure"):
+                    legacy_migration.export_pydroid_backup(source_dir, archive_path)
+
+            with open(archive_path, "rb") as stream:
+                self.assertEqual(stream.read(), original)
+            self.assertEqual(
+                [name for name in os.listdir(output_dir) if name.startswith(".lottery-migration-")],
+                [],
+            )
+
     def test_pydroid_migration_requires_history_and_never_overwrites_source(self):
         with tempfile.TemporaryDirectory() as source_dir:
             output_path = os.path.join(self.temp.name, "migration.zip")
