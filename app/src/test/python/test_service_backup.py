@@ -209,6 +209,22 @@ class BackupRestoreTests(unittest.TestCase):
             self.assertTrue(os.path.isfile(source_path))
             self.assertFalse(os.path.exists(archive_path))
 
+    def test_pydroid_migration_rejects_output_through_symlink_into_source(self):
+        with tempfile.TemporaryDirectory() as source_dir, tempfile.TemporaryDirectory() as link_parent:
+            source_path = os.path.join(source_dir, "lottery_history_v32.json")
+            with open(source_path, "w", encoding="utf-8") as stream:
+                json.dump([self._row()], stream)
+            link_path = os.path.join(link_parent, "source-link")
+            try:
+                os.symlink(source_dir, link_path)
+            except (OSError, NotImplementedError):
+                self.skipTest("symlinks are unavailable on this platform")
+            with self.assertRaisesRegex(ValueError, "不能写入源数据目录"):
+                legacy_migration.export_pydroid_backup(
+                    source_dir, os.path.join(link_path, "migration.zip")
+                )
+            self.assertFalse(os.path.exists(os.path.join(source_dir, "migration.zip")))
+
     def test_pydroid_migration_refuses_to_overwrite_existing_backup(self):
         with tempfile.TemporaryDirectory() as source_dir, tempfile.TemporaryDirectory() as output_dir:
             source_path = os.path.join(source_dir, "lottery_history_v32.json")
