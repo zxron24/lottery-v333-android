@@ -453,6 +453,7 @@ def _restore_backup_source(source):
     _ready()
     staging = None
     replaced = []
+    rollback_errors = []
     try:
         if not zipfile.is_zipfile(source):
             raise ValueError("文件不是有效的ZIP备份")
@@ -604,16 +605,27 @@ def _restore_backup_source(source):
     except Exception as exc:
         for destination, old_path in reversed(replaced):
             try:
-                if old_path and os.path.isfile(old_path):
-                    os.makedirs(os.path.dirname(destination), exist_ok=True)
-                    os.replace(old_path, destination)
+                if old_path is not None:
+                    if os.path.lexists(old_path):
+                        os.makedirs(os.path.dirname(destination), exist_ok=True)
+                        os.replace(old_path, destination)
+                    else:
+                        # Never delete a possibly newer destination when the
+                        # rollback copy itself is unexpectedly missing.
+                        rollback_errors.append("回滚副本缺失：" + old_path)
                 elif os.path.isfile(destination):
                     os.remove(destination)
-            except Exception:
-                pass
-        return {"ok": False, "restored_files": 0, "message": str(exc) + "；已尝试回滚本次写入"}
+            except Exception as rollback_exc:
+                rollback_errors.append("%s：%s" % (destination, rollback_exc))
+        message = str(exc) + "；已尝试回滚本次写入"
+        if rollback_errors:
+            message += "；回滚未能完整完成，暂存目录已保留以便人工恢复：" + str(staging)
+            message += "；回滚错误：" + " | ".join(rollback_errors)
+        return {"ok": False, "restored_files": 0, "message": message}
     finally:
-        if staging and os.path.isdir(staging):
+        # A failed rollback must retain the only remaining copies of original
+        # files. Never remove the staging directory while recovery is needed.
+        if staging and os.path.isdir(staging) and not rollback_errors:
             shutil.rmtree(staging, ignore_errors=True)
 
 
