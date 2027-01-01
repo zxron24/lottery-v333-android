@@ -78,13 +78,20 @@ def _validate_json_source(path, target_name):
                 raise ValueError("历史开奖第%s条不是对象" % index)
             try:
                 issue = int(str(row.get("issue", row.get("期号", ""))).replace("第", "").replace("期", "").strip())
-                main = row.get("main", row.get("numbers", row.get("平码", [])))
-                if isinstance(main, str):
-                    main = [x for x in main.replace("，", ",").replace(" ", ",").split(",") if x]
-                main = [int(x) for x in main]
-                special = int(row.get("special", row.get("特码")))
+                main_raw = row.get("main", row.get("numbers", row.get("平码", [])))
+                special_raw = row.get("special", row.get("特码"))
+                if isinstance(special_raw, bool) or isinstance(special_raw, float):
+                    raise ValueError("特码不是整数")
+                if isinstance(main_raw, str):
+                    main_raw = [x for x in main_raw.replace("，", ",").replace(" ", ",").split(",") if x]
+                elif not isinstance(main_raw, list):
+                    raise ValueError("平码不是列表")
+                if any(isinstance(n, bool) or isinstance(n, float) for n in main_raw):
+                    raise ValueError("平码包含布尔值或小数")
+                main = [int(x) for x in main_raw]
+                special = int(special_raw)
             except Exception as exc:
-                raise ValueError("历史开奖第%s条字段无法解析" % index) from exc
+                raise ValueError("历史开奖第%s条字段无法解析或号码不是整数" % index) from exc
             all_numbers = main + [special]
             if len(main) != 6 or any(n < 1 or n > 49 for n in all_numbers) or len(set(all_numbers)) != 7:
                 raise ValueError("历史开奖第%s条号码格式错误" % index)
