@@ -115,10 +115,15 @@ def normalize_record(obj):
     try:
         issue = to_int_issue(obj.get("issue", obj.get("期号")))
         main = obj.get("main", obj.get("numbers", obj.get("平码", [])))
+        special_raw = obj.get("special", obj.get("特码"))
+        if isinstance(special_raw, bool):
+            return None
         if isinstance(main, str):
             main = [x for x in main.replace("，", ",").replace(" ", ",").split(",") if x]
+        elif any(isinstance(x, bool) for x in main):
+            return None
         main = [int(x) for x in main]
-        special = int(obj.get("special", obj.get("特码")))
+        special = int(special_raw)
     except Exception:
         return None
     date_raw = obj.get("date", obj.get("开奖日期", ""))
@@ -128,6 +133,8 @@ def normalize_record(obj):
 
 
 def validate_record(r):
+    if isinstance(r["special"], bool) or any(isinstance(n, bool) for n in r["main"]):
+        raise ValueError("号码必须为整数，布尔值无效")
     vals = list(r["main"]) + [int(r["special"])]
     if len(r["main"]) != 6:
         raise ValueError("必须有6个平码")
@@ -1255,11 +1262,12 @@ def run_blind_test(rows, issue, draw_time=None, now=None):
         "cutoff_issue": rows[-1]["issue"], "data_hash": history_hash(rows)})
 
 def verify_blind_test(issue, special, now=None, row=None):
+    if isinstance(special, bool) or not isinstance(special, int) or not 1 <= special <= 49:
+        raise ValueError("特码须为1—49整数")
     try: exp, recs = experiment()
     except MultiStart as exc:
         print("警告：", exc); return
     if not exp or issue <= exp["after_issue"]: return
-    if not isinstance(special, int) or not 1 <= special <= 49: raise ValueError("特码须为1—49整数")
     row = row or {"issue": issue, "date": "", "main": [], "special": special}
     done = [r for r in recs if r["type"] in ("result", "missed")]
     old = next((r for r in done if r["issue"] == issue), None)
@@ -1313,7 +1321,8 @@ def _correction_text(corrections):
 def correct_draw(rows, issue, new_special, reason, now=None):
     """追加式更正：保留原 result/missed 记录，追加 correction 事件。"""
     if not isinstance(reason, str) or not reason.strip(): raise ValueError("更正原因不能为空")
-    if not isinstance(new_special, int) or not 1 <= new_special <= 49: raise ValueError("新特码须为1—49整数")
+    if isinstance(new_special, bool) or not isinstance(new_special, int) or not 1 <= new_special <= 49:
+        raise ValueError("新特码须为1—49整数")
     idx = next((i for i, r in enumerate(rows) if r["issue"] == issue), None)
     if idx is None: raise ValueError("历史中找不到该期")
     old = int(rows[idx]["special"])
