@@ -137,3 +137,5 @@ jobs:
           path: /tmp/lottery-screen.png
           if-no-files-found: ignore
           retention-days: 7
+
+# Re-run validation after strict boolean-number checks.
