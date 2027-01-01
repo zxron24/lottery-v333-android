@@ -1,4 +1,4 @@
-import os, tempfile, unittest
+import os, tempfile, time, unittest
 from datetime import date, timedelta
 import lottery_v33_3 as e
 
@@ -39,6 +39,27 @@ class MergeTests(unittest.TestCase):
             e.verify_blind_test(2026002, True)
         with self.assertRaises(ValueError):
             e.correct_draw([base], 2026001, True, "invalid bool test")
+
+    def test_top6_zodiac_helper(self):
+        scores = {n: float(50 - n) for n in range(1, 50)}
+        result = e._v3_top6_zodiac_hit(scores, 1, "2027-02-06")
+        self.assertIn(result, (0, 1))
+
+    def test_2744_record_statistical_performance(self):
+        rows = []
+        for i in range(2744):
+            special = (i % 49) + 1
+            main = [((special + j + 1) % 49) + 1 for j in range(6)]
+            rows.append({"issue": 2023001 + i, "date": "2026-01-01",
+                         "main": main, "special": special})
+        started = time.perf_counter()
+        scores = (e.bayes_scores(rows), e.recent_scores(rows), e.markov_scores(rows))
+        elapsed = time.perf_counter() - started
+        for score in scores:
+            self.assertEqual(49, len(score))
+            self.assertAlmostEqual(1.0, sum(score.values()), places=6)
+        self.assertLess(elapsed, 30.0, "2744期统计评分超过30秒")
+        print("PERF_2744_STAT_SECONDS=%.6f" % elapsed)
 
     def test_next_issue_2026365(self):
         rows = [{"issue": 2026365, "date": "2026-12-31 21:30:00"}]
