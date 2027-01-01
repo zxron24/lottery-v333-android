@@ -25,6 +25,12 @@ class MergeTests(unittest.TestCase):
                 "main": [1, 2, 3, 4, 5, 6], "special": 7}
         self.assertIsNone(e.normalize_record(dict(base, special=True)))
         self.assertIsNone(e.normalize_record(dict(base, main=[True, 2, 3, 4, 5, 6])))
+        self.assertIsNone(e.normalize_record(dict(base, special=7.5)))
+        self.assertIsNone(e.normalize_record(dict(base, main=[1, 2, 3, 4, 5.5, 6])))
+        with self.assertRaises(ValueError):
+            e.validate_record(dict(base, special=7.5))
+        with self.assertRaises(ValueError):
+            e.validate_record(dict(base, main=[1, 2, 3, 4, 5.5, 6]))
         with self.assertRaises(ValueError):
             e.validate_record(dict(base, special=True))
         with self.assertRaises(ValueError):
