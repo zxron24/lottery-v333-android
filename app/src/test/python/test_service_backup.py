@@ -385,6 +385,40 @@ class BackupRestoreTests(unittest.TestCase):
         self.assertEqual(engine.history_hash(engine.load_history()), before)
         self.assertTrue(os.path.isfile(engine.HISTORY_FILE))
 
+    def test_restore_preserves_recovery_copy_when_rollback_itself_fails(self):
+        engine.save_history([self._row(2026001)])
+        original_path = engine.HISTORY_FILE
+        with open(original_path, "rb") as stream:
+            original_bytes = stream.read()
+        encoded = service.export_backup_base64()
+        backup_path = os.path.join(self.temp.name, "rollback-double-failure.zip")
+        with open(backup_path, "wb") as stream:
+            stream.write(base64.b64decode(encoded))
+        engine.save_history([self._row(2026003)])
+
+        real_replace = os.replace
+        calls = {"count": 0}
+
+        def fail_install_and_rollback(source, destination):
+            calls["count"] += 1
+            if calls["count"] in (2, 3):
+                raise OSError("simulated install/rollback failure")
+            return real_replace(source, destination)
+
+        with patch("service.os.replace", side_effect=fail_install_and_rollback):
+            result = service.restore_backup_file(backup_path)
+
+        self.assertFalse(result["ok"])
+        self.assertIn("暂存目录已保留", result["message"])
+        recovery_dirs = [name for name in os.listdir(self.temp.name)
+                         if name.startswith(".lottery_restore_")]
+        self.assertEqual(len(recovery_dirs), 1)
+        recovery_copy = os.path.join(
+            self.temp.name, recovery_dirs[0], "old", "lottery_history_v33.json"
+        )
+        with open(recovery_copy, "rb") as stream:
+            self.assertEqual(stream.read(), original_bytes)
+
     def test_restore_from_private_file_rejects_oversized_archive(self):
         backup_path = os.path.join(self.temp.name, "oversized.zip")
         with open(backup_path, "wb") as stream:
