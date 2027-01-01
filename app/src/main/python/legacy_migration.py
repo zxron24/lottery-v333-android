@@ -116,8 +116,11 @@ def _validate_json_source(path, target_name):
 
 def export_pydroid_backup(source_dir, output_path):
     """Export recognized engine files; source remains untouched."""
-    source_dir = os.path.abspath(source_dir)
+    source_dir = os.path.realpath(os.path.abspath(source_dir))
     output_path = os.path.abspath(output_path)
+    output_path = os.path.join(
+        os.path.realpath(os.path.dirname(output_path)), os.path.basename(output_path)
+    )
     if not os.path.isdir(source_dir):
         raise ValueError("Pydroid数据目录不存在")
     if os.path.commonpath([source_dir, output_path]) == source_dir:
