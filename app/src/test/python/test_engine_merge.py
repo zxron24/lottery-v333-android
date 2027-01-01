@@ -1,4 +1,5 @@
 import os, tempfile, unittest
+from datetime import date, timedelta
 import lottery_v33_3 as e
 
 class MergeTests(unittest.TestCase):
@@ -8,8 +9,13 @@ class MergeTests(unittest.TestCase):
         self.assertEqual("羊", e.zodiac_for_number(1, "2015-02-19"))
         for year in range(2031, 2036):
             m, d = e.CNY[year]
-            self.assertNotEqual(e.zodiac_for_number(1, "%d-01-01" % year),
-                                e.zodiac_for_number(1, "%d-%02d-%02d" % (year, m, d)))
+            new_year_day = date(year, m, d)
+            for offset, zodiac_year in ((-1, year - 1), (0, year), (1, year)):
+                day = (new_year_day + timedelta(days=offset)).isoformat()
+                expected = e.ZODIAC_ORDER[
+                    (e.ZODIAC_ORDER.index(e.BASE_NUMBER_ZODIAC[1]) + zodiac_year - 2026) % 12
+                ]
+                self.assertEqual(expected, e.zodiac_for_number(1, day), day)
         for bad in (True, False, 0, 50, 1.9, "7", None):
             self.assertRaises(ValueError, e.zodiac_for_number, bad, "2026-03-01")
         self.assertRaises(ValueError, e.zodiac_for_number, 1, "2036-03-01")
