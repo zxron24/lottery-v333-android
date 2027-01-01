@@ -387,14 +387,14 @@ class BackupRestoreTests(unittest.TestCase):
 
     def test_restore_preserves_recovery_copy_when_rollback_itself_fails(self):
         engine.save_history([self._row(2026001)])
-        original_path = engine.HISTORY_FILE
-        with open(original_path, "rb") as stream:
-            original_bytes = stream.read()
         encoded = service.export_backup_base64()
         backup_path = os.path.join(self.temp.name, "rollback-double-failure.zip")
         with open(backup_path, "wb") as stream:
             stream.write(base64.b64decode(encoded))
         engine.save_history([self._row(2026003)])
+        original_path = engine.HISTORY_FILE
+        with open(original_path, "rb") as stream:
+            original_bytes = stream.read()
 
         real_replace = os.replace
         calls = {"count": 0}
