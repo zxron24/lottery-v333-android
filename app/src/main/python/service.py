@@ -324,24 +324,37 @@ def export_backup_base64():
 
 @_synchronized
 def export_backup_file(path):
-    """Stream a verified app-private backup ZIP directly to a temporary file."""
+    """Stream a verified app-private backup ZIP via a sibling temporary file."""
     _ready()
-    path = os.path.abspath(str(path or ""))
-    if not path or os.path.islink(path):
+    requested = os.path.abspath(str(path or ""))
+    if not requested:
         raise ValueError("备份临时文件路径无效")
+    parent = os.path.realpath(os.path.dirname(requested))
+    path = os.path.join(parent, os.path.basename(requested))
+    if os.path.islink(requested) or not os.path.isdir(parent):
+        raise ValueError("备份临时文件路径无效或目录不存在")
     try:
-        if os.path.commonpath([_DATA_DIR, path]) == _DATA_DIR:
+        if os.path.commonpath([os.path.realpath(_DATA_DIR), path]) == os.path.realpath(_DATA_DIR):
             raise ValueError("备份临时文件必须位于应用数据目录之外")
     except ValueError as exc:
         if str(exc).startswith("备份临时文件"):
             raise
-    parent = os.path.dirname(path)
-    if not os.path.isdir(parent):
-        raise ValueError("备份临时目录不存在")
+    # Android creates an empty cache file with File.createTempFile before
+    # calling this method. Accept only that empty placeholder; never truncate
+    # or delete a pre-existing non-empty file.
+    placeholder_exists = os.path.lexists(path)
+    if placeholder_exists:
+        if os.path.islink(path) or not os.path.isfile(path) or os.path.getsize(path) != 0:
+            raise ValueError("备份目标已存在且非空，为保护原文件拒绝覆盖")
     files = []
     total = 0
+    temporary_path = None
     try:
-        with zipfile.ZipFile(path, "w", compression=zipfile.ZIP_DEFLATED) as archive:
+        fd, temporary_path = tempfile.mkstemp(
+            prefix=".lottery-export-", suffix=".tmp", dir=parent
+        )
+        os.close(fd)
+        with zipfile.ZipFile(temporary_path, "w", compression=zipfile.ZIP_DEFLATED) as archive:
             for root, dirs, names in os.walk(_DATA_DIR):
                 dirs[:] = [d for d in dirs if not d.startswith(".lottery_restore_")]
                 for name in sorted(names):
@@ -385,16 +398,25 @@ def export_backup_file(path):
             archive.writestr("manifest.json", json.dumps(
                 manifest, ensure_ascii=False, sort_keys=True
             ).encode("utf-8"))
-        archive_size = os.path.getsize(path)
+        archive_size = os.path.getsize(temporary_path)
         if archive_size > _BACKUP_MAX_BYTES:
             raise ValueError("压缩备份文件超过100MB")
+        # Re-check the target immediately before publication. The only allowed
+        # pre-existing target is the empty placeholder created by Android.
+        if placeholder_exists:
+            if os.path.islink(path) or not os.path.isfile(path) or os.path.getsize(path) != 0:
+                raise ValueError("备份目标在导出期间发生变化，拒绝覆盖")
+        elif os.path.lexists(path):
+            raise ValueError("备份目标在导出期间出现，拒绝覆盖")
+        os.replace(temporary_path, path)
+        temporary_path = None
         return {"ok": True, "bytes": archive_size, "file_count": len(files)}
     except Exception:
-        try:
-            if os.path.exists(path):
-                os.remove(path)
-        except OSError:
-            pass
+        if temporary_path:
+            try:
+                os.remove(temporary_path)
+            except OSError:
+                pass
         raise
 
 def restore_backup_base64(encoded):
