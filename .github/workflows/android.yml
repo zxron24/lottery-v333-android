@@ -13,16 +13,16 @@ jobs:
     runs-on: ubuntu-24.04
     timeout-minutes: 60
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-java@v4
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+      - uses: actions/setup-java@cf277c60eb25467037889841efdb72551f06f6c3
         with:
           distribution: temurin
           java-version: '17'
       - name: Set up Python for Chaquopy build
-        uses: actions/setup-python@v5
+        uses: actions/setup-python@a26af69be951a213d495a4c3e4e4022e16d87065
         with:
           python-version: '3.10'
-      - uses: gradle/actions/setup-gradle@v4
+      - uses: gradle/actions/setup-gradle@ed408507eac070d1f99cc633dbcf757c94c7933a
         with:
           gradle-version: '8.9'
       - name: Verify build Python and compile service
@@ -33,7 +33,7 @@ jobs:
           PYTHONPATH=app/src/main/python python -m unittest discover -s app/src/test/python -p 'test_*.py' -v
       - name: Build debug APK
         run: gradle --no-daemon --stacktrace assembleDebug
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
         with:
           name: lottery-v3333-android-debug-apk
           path: app/build/outputs/apk/debug/app-debug.apk
@@ -51,7 +51,7 @@ jobs:
           test -r /dev/kvm && test -w /dev/kvm
           ls -l /dev/kvm
       - name: Launch app in Android emulator
-        uses: reactivecircus/android-emulator-runner@v2
+        uses: reactivecircus/android-emulator-runner@a421e43855164a8197daf9d8d40fe71c6996bb0d
         env:
           ANDROID_I_WANT_MY_TCG: "yes"
         with:
@@ -91,6 +91,10 @@ jobs:
           if [ -n "${ANDROID_KEYSTORE_BASE64:-}" ] && [ -n "${ANDROID_KEYSTORE_PASSWORD:-}" ] && [ -n "${ANDROID_KEY_ALIAS:-}" ] && [ -n "${ANDROID_KEY_PASSWORD:-}" ]; then
             echo "configured=true" >> "$GITHUB_OUTPUT"
           else
+            if [ "$GITHUB_REF" = "refs/heads/v333-unified" ]; then
+              echo "The unified acceptance branch requires all four fixed release-signing secrets." >&2
+              exit 1
+            fi
             echo "configured=false" >> "$GITHUB_OUTPUT"
           fi
       - name: Verify release signing configuration with temporary CI key
@@ -120,18 +124,22 @@ jobs:
           ANDROID_KEYSTORE_PATH="$KEYSTORE"           ANDROID_KEYSTORE_PASSWORD="$ANDROID_KEYSTORE_PASSWORD"           ANDROID_KEY_ALIAS="$ANDROID_KEY_ALIAS"           ANDROID_KEY_PASSWORD="$ANDROID_KEY_PASSWORD"             gradle --no-daemon --stacktrace assembleRelease
           APKSIGNER="$(find "$ANDROID_HOME/build-tools" -type f -name apksigner -print -quit)"
           test -n "$APKSIGNER"
-          "$APKSIGNER" verify --verbose --print-certs app/build/outputs/apk/release/app-release.apk
+          SIGNATURE_REPORT="$RUNNER_TEMP/apk-signature.txt"
+          "$APKSIGNER" verify --verbose --print-certs app/build/outputs/apk/release/app-release.apk | tee "$SIGNATURE_REPORT"
+          EXPECTED_CERT_SHA256="b6d9549a0378dc71b97c2d90b470eaed508bd1f9113f506f9be633f35860c373"
+          grep -F "Signer #1 certificate SHA-256 digest: $EXPECTED_CERT_SHA256" "$SIGNATURE_REPORT"
+          echo "Verified fixed release certificate SHA-256: $EXPECTED_CERT_SHA256"
       - name: Upload fixed-signed release APK
         if: steps.signing_status.outputs.configured == 'true'
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
         with:
-          name: lottery-v3333-android-signed-release
+          name: lottery-v3333-android-signed-release-${{ github.sha }}
           path: app/build/outputs/apk/release/app-release.apk
           if-no-files-found: error
           retention-days: 30
       - name: Upload emulator screenshot
         if: always()
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
         with:
           name: lottery-v3333-emulator-screenshot
           path: /tmp/lottery-screen.png
