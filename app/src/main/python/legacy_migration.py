@@ -100,7 +100,7 @@ def _validate_json_source(path, target_name):
                 main = [int(x) for x in main_raw]
                 special = int(special_raw)
             except Exception as exc:
-                raise ValueError("历史开奖第%s条字段无法解析或号码不是整数" % index) from exc
+                raise ValueError("历史开奖第%s条字段无效：%s" % (index, exc)) from exc
             all_numbers = main + [special]
             if len(main) != 6 or any(n < 1 or n > 49 for n in all_numbers) or len(set(all_numbers)) != 7:
                 raise ValueError("历史开奖第%s条号码格式错误" % index)
