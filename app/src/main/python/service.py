@@ -448,8 +448,8 @@ def _validate_export_archive_limits(archive):
     if len(infos) > _BACKUP_MAX_FILES + 1:  # plus manifest.json
         raise ValueError("应用数据文件数量超过恢复上限（4999个）")
     for info in infos:
-        if info.filename == "manifest.json":
-            continue
+        if info.filename == "manifest.json" and info.file_size > 5 * 1024 * 1024:
+            raise ValueError("备份清单超过5MB恢复限制")
         if info.file_size > _BACKUP_MAX_BYTES:
             raise ValueError("单个应用数据文件超过100MB恢复限制：" + info.filename)
         if info.file_size and (
