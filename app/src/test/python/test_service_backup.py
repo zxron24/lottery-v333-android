@@ -151,6 +151,33 @@ class BackupRestoreTests(unittest.TestCase):
                 self.assertEqual(stream.read(), weights_before)
             self.assertTrue(os.path.isdir(os.path.join(self.temp.name, "legacy_archive")))
 
+    def test_legacy_archive_preserves_alternate_and_older_named_files(self):
+        with tempfile.TemporaryDirectory() as source_dir, tempfile.TemporaryDirectory() as archive_dir:
+            with open(os.path.join(source_dir, "lottery_history_v33.json"), "w", encoding="utf-8") as stream:
+                json.dump([], stream)
+            with open(os.path.join(source_dir, "lottery_history_v32.json"), "w", encoding="utf-8") as stream:
+                json.dump([self._row(2025001)], stream)
+            with open(os.path.join(source_dir, "prediction_records.json"), "w", encoding="utf-8") as stream:
+                json.dump([{"issue": 2025002, "numbers": [1, 2, 3]}], stream)
+            with open(os.path.join(source_dir, "auto_learning_report_v3.json"), "w", encoding="utf-8") as stream:
+                json.dump({"report": "legacy-v3"}, stream)
+            backup_dir = os.path.join(source_dir, "lottery_backup")
+            os.makedirs(backup_dir)
+            with open(os.path.join(backup_dir, "old-backup.json"), "w", encoding="utf-8") as stream:
+                stream.write('{"backup": true}')
+
+            archive_path = os.path.join(archive_dir, "legacy-all.zip")
+            result = legacy_migration.export_pydroid_backup(source_dir, archive_path)
+            self.assertTrue(result["ok"])
+            with zipfile.ZipFile(archive_path, "r") as archive:
+                names = set(archive.namelist())
+                self.assertIn("legacy_sources/lottery_history_v33.json", names)
+                self.assertIn("prediction_records_v33.json", names)
+                self.assertIn("auto_learning_report_v33.json", names)
+                self.assertIn("lottery_backup/old-backup.json", names)
+                manifest = json.loads(archive.read("manifest.json"))
+                self.assertIn("unrecognized_or_skipped", manifest)
+
     def test_restore_rejects_semantically_invalid_history_with_valid_manifest(self):
         engine.save_history([self._row(2026003)])
         before = open(engine.HISTORY_FILE, "rb").read()
