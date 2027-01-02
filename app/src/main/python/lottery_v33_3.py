@@ -2237,7 +2237,7 @@ class Tests(unittest.TestCase):
             {"issue": 363, "date": "2026-12-29 21:30:00", "main": [37,40,46,25,1,9], "special": 7},
         ]
         remote = [
-            {"issue": 2026080, "date": "2026-03-22 21:30:00", "main": [21,18,17,48,9,42], "special": 3},
+            {"issue": 2026081, "date": "2026-03-22 21:30:00", "main": [21,18,17,48,9,42], "special": 3},
             {"issue": 2026364, "date": "2026-12-30 21:30:00", "main": [1,2,3,4,5,6], "special": 8},
         ]
         merged, added = merge_remote_history(local, remote)
