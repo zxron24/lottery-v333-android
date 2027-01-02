@@ -120,8 +120,8 @@ def _validate_archive_limits(path):
         if len(infos) > 5000:  # restore permits at most 5000 entries including manifest
             raise ValueError("旧版迁移包文件数量超过恢复上限（4999个数据文件）")
         for info in infos:
-            if info.filename == "manifest.json":
-                continue
+            if info.filename == "manifest.json" and info.file_size > 5 * 1024 * 1024:
+                raise ValueError("旧版迁移清单超过5MB恢复限制")
             if info.file_size > MAX_BYTES:
                 raise ValueError("旧版迁移文件超过100MB恢复限制：" + info.filename)
             if info.file_size and (
