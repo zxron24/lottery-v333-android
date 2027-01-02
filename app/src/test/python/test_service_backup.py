@@ -284,7 +284,7 @@ class BackupRestoreTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as source_dir, tempfile.TemporaryDirectory() as archive_dir:
             with open(os.path.join(source_dir, "lottery_history_v32.json"), "w", encoding="utf-8") as stream:
                 json.dump([self._row(2025001)], stream)
-            with open(os.path.join(source_dir, "unclassified.bin"), "wb") as stream:
+            with open(os.path.join(source_dir, "unclassified.dat"), "wb") as stream:
                 stream.write(b"0" * (1024 * 1024))
             output = os.path.join(archive_dir, "legacy.zip")
             with self.assertRaisesRegex(ValueError, "压缩比超过恢复安全限制"):
