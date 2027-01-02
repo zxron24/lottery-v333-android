@@ -104,6 +104,21 @@ class BackupRestoreTests(unittest.TestCase):
             "main": [1, 2, 3, 4, 5, 6], "special": 7,
         }
 
+    def test_engine_backup_retention_is_bounded_per_source_file(self):
+        source = os.path.join(self.temp.name, "retention-source.json")
+        with open(source, "w", encoding="utf-8") as stream:
+            stream.write('{"generation": 0}')
+        for index in range(25):
+            with open(source, "w", encoding="utf-8") as stream:
+                json.dump({"generation": index}, stream)
+            engine.backup_file(source)
+        backups = [
+            name for name in os.listdir(engine.BACKUP_DIR)
+            if name.startswith("retention-source.json.") and name.endswith(".bak")
+        ]
+        self.assertEqual(len(backups), 20)
+        self.assertTrue(all(os.path.getsize(os.path.join(engine.BACKUP_DIR, name)) > 0 for name in backups))
+
     def test_export_rejects_archives_that_restore_would_reject(self):
         # A highly compressible payload would exceed the restore-side 200:1
         # ratio guard even though its uncompressed size is below 100MB.
