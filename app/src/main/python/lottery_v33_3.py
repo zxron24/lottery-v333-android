@@ -397,8 +397,7 @@ def markov_scores(rows):
                        for i in range(len(specials) - 1)
                        if number_state(specials[i], kind) == prev_state]
         c = Counter(next_states)
-        states = sorted({number_state(n, kind) for n in range(1, 50)})
-        denom = len(next_states) + 8.0
+        states = sorted({number_state(n, kind) for n in range(1, 50)})        denom = len(next_states) + 8.0
         state_prob = {s: (c[s] + 8.0 / len(states)) / denom for s in states}
         raw = {n: base[n] * state_prob[number_state(n, kind)] for n in range(1, 50)}
         attr_parts.append(normalize_scores(raw))
@@ -797,8 +796,7 @@ def parse_import_line(line):
     else:
         raise ValueError("每行必须是8列或9列")
     r = {"issue": issue, "date": d.strftime("%Y-%m-%d %H:%M:%S") if d else "",
-         "main": nums[:6], "special": nums[6]}
-    validate_record(r)
+         "main": nums[:6], "special": nums[6]}    validate_record(r)
     return r
 
 
@@ -1197,8 +1195,7 @@ def _atomic_write(path, data):
         # 尽可能同步目录项；部分 Android 文件系统不支持目录 fsync。
         try:
             fd = os.open(os.path.dirname(os.path.abspath(path)) or ".", os.O_RDONLY)
-            try: os.fsync(fd)
-            finally: os.close(fd)
+            try: os.fsync(fd)            finally: os.close(fd)
         except OSError:
             pass
     finally:
@@ -1583,22 +1580,19 @@ def fetch_remote_draws(url=None, timeout=AUTO_TIMEOUT):
                     raise RuntimeError("远程第%s条期号或号码无法按整数解析" % idx)
                 validate_record(row)
                 issue = row["issue"]
-                if d is None:
-                    raise RuntimeError("远程第%s期日期缺失或格式错误" % issue)
                 if issue in seen:
                     raise RuntimeError("远程数据存在重复期号：%s" % issue)
                 seen.add(issue)
                 parsed.append(row)
             parsed.sort(key=lambda x: x["issue"])
-            dates = [parse_date(x["date"]) for x in parsed]
+            # Do not reject an entire source because one row has an impossible
+            # issue/date pair or breaks chronological order. The merge layer
+            # first quarantines invalid rows, then checks the remaining history.
             for i in range(1, len(parsed)):
                 if parsed[i]["issue"] <= parsed[i-1]["issue"]:
                     raise RuntimeError("远程期号顺序异常")
-                if dates[i].date() <= dates[i-1].date():
-                    raise RuntimeError("远程日期重复或倒序")
             AUTO_LAST_SOURCE_URL = source_url
-            return parsed, hashlib.sha256(raw).hexdigest()
-        except Exception as exc:
+            return parsed, hashlib.sha256(raw).hexdigest()        except Exception as exc:
             errors.append("%s：%s" % (source_url, exc))
     raise RuntimeError("所有开奖数据源均读取失败：" + "；".join(errors))
 
@@ -1680,7 +1674,12 @@ def _year_days(year):
 
 
 def issue_problem(row):
-    """Validate a full YYYYNNN issue against its year and calendar-day sequence."""
+    """Validate issue shape and reject impossible year/date combinations.
+
+    Historical sources may omit draws on some calendar days, so a valid issue
+    sequence can be lower than the calendar day-of-year. It must never be
+    greater than that day. Legacy short IDs are limited to 1..366.
+    """
     try:
         if not isinstance(row, dict):
             return "记录格式无效"
@@ -1688,7 +1687,9 @@ def issue_problem(row):
     except (KeyError, TypeError, ValueError, OverflowError):
         return "期号格式无效"
     if issue < 1000000:
-        return None
+        if 1 <= issue <= 366:
+            return None
+        return "旧版短期号必须在1—366范围内"
     year, seq = divmod(issue, 1000)
     if not 1 <= year <= 9999:
         return "期号年份无效"
@@ -1698,12 +1699,15 @@ def issue_problem(row):
         return "期号年份无效"
     if not 1 <= seq <= year_days:
         return "期号超出该年度范围"
-    date = parse_date(row.get("date"))
+    raw_date = row.get("date")
+    date = parse_date(raw_date)
+    if raw_date not in (None, "") and date is None:
+        return "开奖日期格式无效"
     if date:
         if date.year != year:
             return "期号年份与开奖日期年份不一致"
-        if seq != date.timetuple().tm_yday:
-            return "期号序号与开奖日期在年度中的日序不一致"
+        if seq > date.timetuple().tm_yday:
+            return "期号序号大于开奖日期年度日序"
     return None
 
 
@@ -1746,7 +1750,11 @@ def detect_issue_gaps(previous_row, new_rows):
             gaps.append({"after_issue": previous, "expected_issue": expected,
                          "actual_issue": actual, "missing_count": None, "reason": problem})
             continue
-        if expected is not None and actual > expected:
+        if previous is not None and previous_is_full != actual_is_full:
+            gaps.append({"after_issue": previous, "expected_issue": None,
+                         "actual_issue": actual, "missing_count": None,
+                         "reason": "短期号与完整期号交界，无法自动确认连续性；请核对历史转换"})
+        elif expected is not None and actual > expected:
             missing, cursor = 0, expected
             if actual >= 1000000:
                 while cursor // 1000 < actual // 1000:
@@ -1766,12 +1774,25 @@ def merge_remote_history(local_rows, remote_rows):
     """
     global AUTO_CONFLICTS
     AUTO_CONFLICTS = []
-    local = {int(r["issue"]): dict(r) for r in local_rows}
+    local = {}
+    for row in local_rows:
+        issue = int(row["issue"])
+        problem = issue_problem(row)
+        if problem:
+            AUTO_CONFLICTS.append({
+                "local_issue": issue, "reason": problem + "，本地异常记录已隔离",
+                "record": dict(row), "source": "local"
+            })
+            continue
+        local[issue] = dict(row)
     remote = {int(r["issue"]): dict(r) for r in remote_rows}
     for issue in list(remote):
         problem = issue_problem(remote[issue])
         if problem:
-            AUTO_CONFLICTS.append({"remote_issue": issue, "reason": problem + "，已隔离"})
+            AUTO_CONFLICTS.append({
+                "remote_issue": issue, "reason": problem + "，已隔离",
+                "record": dict(remote[issue]), "source": "remote"
+            })
             del remote[issue]
     local_values = list(local.values())
     if not local_values:
@@ -1857,7 +1878,7 @@ def auto_update_history(rows=None, fetcher=None):
     history_audit = audit_remote_history(rows, remote_rows)
     merged, added = merge_remote_history(rows, remote_rows)
     issue_gaps = detect_issue_gaps(merged[0], merged[1:]) if merged else []
-    if added:
+    if added or merged != rows:
         save_history(merged)
     # 保存只读历史对照报告；不覆盖本地号码，也不触碰盲测台账。
     conflict_report = {
@@ -1997,8 +2018,7 @@ class Tests(unittest.TestCase):
     def test_stats(self):
         self.assertEqual(critical_hits(), 121)
         self.assertGreaterEqual(binom_p_value(121, 429, BLIND_P1), .8)
-        self.assertEqual(binom_p_value(0, 5, .5), 1)
-        self.assertAlmostEqual(binom_p_value(5, 5, .5), 1/32)
+        self.assertEqual(binom_p_value(0, 5, .5), 1)        self.assertAlmostEqual(binom_p_value(5, 5, .5), 1/32)
         for bad in ((-1, 5, .5), (6, 5, .5), (0, 0, .5), (1, 5, 2)):
             self.assertRaises(ValueError, binom_p_value, *bad)
     def test_lunar_new_year(self):

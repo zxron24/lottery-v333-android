@@ -23,11 +23,13 @@ class IssueGapTests(unittest.TestCase):
         self.assertEqual(1, len(result["conflicts"]))
         self.assertEqual(1, result["issue_gaps"][0]["missing_count"])
 
-    def test_existing_bad_record_does_not_block_sync(self):
+    def test_existing_bad_record_is_quarantined_and_sync_continues(self):
         e.save_history([row(2026366, "2027-01-01")])
         result = self.sync([row(2027002, "2027-01-02")])
-        self.assertEqual([2026366, 2027002], self.issues())
-        self.assertIn("reason", result["issue_gaps"][0])
+        self.assertEqual([2027002], self.issues())
+        self.assertEqual(1, len(result["conflicts"]))
+        self.assertEqual(2026366, result["conflicts"][0]["local_issue"])
+        self.assertIn("record", result["conflicts"][0])
 
     def test_gap_is_reported_again_on_next_sync(self):
         remote = [row(2026363, "2026-12-29"), row(2027002, "2027-01-02")]
@@ -61,10 +63,32 @@ class IssueGapTests(unittest.TestCase):
         self.assertIsNone(e.issue_problem(row(2028366, "2028-12-31")))
         self.assertIsNotNone(e.issue_problem(row(2028366, "2029-01-01")))
 
+    def test_2020_skipped_draw_days_do_not_invalidate_lower_sequence(self):
+        self.assertIsNone(e.issue_problem(row(2020355, "2020-12-31")))
+
+    def test_sequence_greater_than_calendar_day_is_rejected(self):
+        self.assertIsNotNone(e.issue_problem(row(2027300, "2027-01-02")))
+
+    def test_short_issue_range_is_enforced(self):
+        self.assertIsNone(e.issue_problem(row(366, "2024-12-31")))
+        self.assertIsNotNone(e.issue_problem(row(202701, "2027-01-01")))
+        self.assertIsNotNone(e.issue_problem(row(367, "2026-01-01")))
+
+    def test_full_issue_import_without_date_is_rejected_atomically(self):
+        payload = json.dumps([row(2027001, "")])
+        result = service.import_payload(payload, "history.json")
+        self.assertFalse(result["ok"])
+        self.assertEqual([], e.load_history())
+
     def test_gap_detection_handles_malformed_issue_without_raising(self):
         result = e.detect_issue_gaps(row(2027001, "2027-01-01"), [{"date": "2027-01-02"}])
         self.assertEqual(1, len(result))
         self.assertIn("reason", result[0])
+
+    def test_short_full_boundary_is_not_reported_as_continuous(self):
+        result = e.detect_issue_gaps(row(365, "2026-12-31"), [row(2027001, "2027-01-01")])
+        self.assertTrue(result)
+        self.assertIn("交界", result[0]["reason"])
 
 if __name__ == "__main__":
     unittest.main()
