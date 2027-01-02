@@ -5,6 +5,7 @@ import csv
 import hashlib
 import io
 import json
+import math
 import os
 import shutil
 import stat
@@ -25,11 +26,151 @@ def _synchronized(function):
             return function(*args, **kwargs)
     return wrapped
 
+
+def _write_restore_journal(staging, journal):
+    path = os.path.join(staging, "journal.json")
+    temporary = path + ".tmp"
+    with open(temporary, "w", encoding="utf-8") as stream:
+        json.dump(journal, stream, ensure_ascii=False, sort_keys=True)
+        stream.flush()
+        os.fsync(stream.fileno())
+    os.replace(temporary, path)
+    try:
+        fd = os.open(staging, os.O_RDONLY)
+        try: os.fsync(fd)
+        finally: os.close(fd)
+    except OSError:
+        pass
+
+
+def _rollback_restore(data_dir, staging, journal):
+    errors = []
+    for operation in reversed(journal.get("operations", [])):
+        name = operation.get("path")
+        if not isinstance(name, str) or not name or name.startswith("/") or "\\" in name or any(
+                part in ("", ".", "..") for part in name.split("/")):
+            errors.append("恢复日志包含非法路径")
+            continue
+        destination = os.path.join(data_dir, *name.split("/"))
+        if os.path.commonpath([data_dir, os.path.abspath(destination)]) != data_dir:
+            errors.append("恢复日志目标路径越界：" + name)
+            continue
+        try:
+            if operation.get("existed") is True:
+                old_path = os.path.join(staging, "old", *name.split("/"))
+                if not os.path.isfile(old_path):
+                    errors.append("回滚副本缺失：" + name)
+                    continue
+                os.makedirs(os.path.dirname(destination), exist_ok=True)
+                os.replace(old_path, destination)
+            elif operation.get("existed") is False:
+                if os.path.lexists(destination):
+                    if os.path.islink(destination) or not os.path.isfile(destination):
+                        errors.append("新文件回滚目标不是普通文件：" + name)
+                        continue
+                    os.remove(destination)
+            else:
+                errors.append("恢复日志缺少原文件状态：" + name)
+        except Exception as exc:
+            errors.append("%s：%s" % (name, exc))
+    return errors
+
+
+def _recover_incomplete_restores(data_dir):
+    for entry in sorted(os.listdir(data_dir)):
+        if not entry.startswith(".lottery_restore_"):
+            continue
+        staging = os.path.join(data_dir, entry)
+        if os.path.islink(staging) or not os.path.isdir(staging):
+            raise RuntimeError("发现异常恢复暂存路径，已停止启动：" + staging)
+        journal_path = os.path.join(staging, "journal.json")
+        if not os.path.isfile(journal_path):
+            raise RuntimeError("发现无恢复日志的旧暂存目录，已保留并停止启动供人工检查：" + staging)
+        try:
+            with open(journal_path, "r", encoding="utf-8") as stream:
+                journal = json.load(stream)
+        except Exception as exc:
+            raise RuntimeError("恢复日志无法读取，暂存目录已保留：" + staging) from exc
+        if not isinstance(journal, dict) or not isinstance(journal.get("operations"), list):
+            raise RuntimeError("恢复日志格式异常，暂存目录已保留：" + staging)
+        if journal.get("state") == "committed":
+            shutil.rmtree(staging)
+            continue
+        if journal.get("state") != "applying":
+            raise RuntimeError("恢复日志状态未知，暂存目录已保留：" + staging)
+        errors = _rollback_restore(data_dir, staging, journal)
+        if errors:
+            raise RuntimeError("检测到未完成恢复且自动回滚失败；暂存目录已保留：" +
+                               staging + "；" + " | ".join(errors))
+        shutil.rmtree(staging)
+
+
+def _validate_staged_payloads(stage_files, entries):
+    for name in entries:
+        base = os.path.basename(name)
+        full = os.path.join(stage_files, *name.split("/"))
+        if base in ("lottery_history_v33.json", "lottery_history_v32.json", "lottery_history.json"):
+            try:
+                with open(full, "r", encoding="utf-8-sig") as stream:
+                    raw = json.load(stream)
+                rows = raw.get("records") if isinstance(raw, dict) and isinstance(raw.get("records"), list) else (
+                    list(raw.values()) if isinstance(raw, dict) else raw)
+                if not isinstance(rows, list):
+                    raise ValueError("历史必须是记录列表")
+                for index, item in enumerate(rows, 1):
+                    record = engine.normalize_record(item)
+                    if record is None:
+                        raise ValueError("第%s条记录无法解析" % index)
+                    engine.validate_record(record)
+            except Exception as exc:
+                raise ValueError("备份历史内容无效：" + name + "；" + str(exc)) from exc
+        elif base in ("weights_official.json", "model_weights_v32.json"):
+            try:
+                with open(full, "r", encoding="utf-8-sig") as stream:
+                    raw = json.load(stream)
+                if not isinstance(raw, dict):
+                    raise ValueError("权重必须是JSON对象")
+                weights = raw.get("weights", raw)
+                if not isinstance(weights, dict):
+                    raise ValueError("缺少weights对象")
+                for key in engine.DEFAULT_WEIGHTS:
+                    if key in weights:
+                        value = weights[key]
+                        if isinstance(value, bool) or not isinstance(value, (int, float)):
+                            raise ValueError("权重%s不是数值" % key)
+                        if not math.isfinite(float(value)) or float(value) < 0:
+                            raise ValueError("权重%s无效" % key)
+            except Exception as exc:
+                raise ValueError("备份权重内容无效：" + name + "；" + str(exc)) from exc
+        elif base == "blind_ledger.jsonl":
+            try:
+                previous = ""
+                with open(full, "r", encoding="utf-8") as stream:
+                    for index, line in enumerate(stream, 1):
+                        item = json.loads(line)
+                        if (not isinstance(item, dict) or not isinstance(item.get("rec"), dict)
+                                or item.get("prev") != previous
+                                or item.get("hash") != engine._digest(previous, item["rec"])):
+                            raise ValueError("第%s行哈希链无效" % index)
+                        previous = item["hash"]
+                head_name = name + ".head"
+                if head_name in entries:
+                    head_path = os.path.join(stage_files, *head_name.split("/"))
+                    with open(head_path, "r", encoding="utf-8") as stream:
+                        if stream.read().strip() != previous:
+                            raise ValueError("台账末端锚点不匹配")
+                elif previous:
+                    raise ValueError("非空台账缺少末端锚点")
+            except Exception as exc:
+                raise ValueError("备份盲测台账内容无效：" + name + "；" + str(exc)) from exc
+
+
 def initialize(data_dir):
     """Bind every runtime artifact to Android's app-private files directory."""
     global _DATA_DIR
     path = os.path.abspath(str(data_dir))
     os.makedirs(path, exist_ok=True)
+    _recover_incomplete_restores(path)
     engine.set_dir(path)
     join = lambda name: os.path.join(path, name)
     engine.BASE_DIR = path
@@ -273,6 +414,7 @@ def import_payload(payload, filename=""):
                 "message": str(exc) + "；原有历史数据未被覆盖"}
 
 _BACKUP_FORMAT = "lottery-v3333-full-backup"
+_LEGACY_ARCHIVE_FORMAT = "lottery-v3333-legacy-archive"
 _BACKUP_MAX_BYTES = 100 * 1024 * 1024
 
 
@@ -508,7 +650,7 @@ def _restore_backup_source(source):
                 if extracted_total > _BACKUP_MAX_BYTES:
                     raise ValueError("备份解压后超过100MB限制")
                 entries[name] = info
-            if (not isinstance(manifest, dict) or manifest.get("format") != _BACKUP_FORMAT
+            if (not isinstance(manifest, dict) or manifest.get("format") not in (_BACKUP_FORMAT, _LEGACY_ARCHIVE_FORMAT)
                     or type(manifest.get("version")) is not int or manifest.get("version") != 1):
                 raise ValueError("备份版本或格式不受支持")
             declared = manifest.get("files")
@@ -558,6 +700,22 @@ def _restore_backup_source(source):
             if declared_paths != set(entries) or declared_total != extracted_total:
                 raise ValueError("备份清单未覆盖全部文件或总大小不一致")
 
+        if manifest.get("format") == _LEGACY_ARCHIVE_FORMAT:
+            archive_root = os.path.join(_DATA_DIR, "legacy_archive")
+            os.makedirs(archive_root, exist_ok=True)
+            archive_id = hashlib.sha256(json.dumps(
+                manifest, ensure_ascii=False, sort_keys=True, separators=(",", ":")
+            ).encode("utf-8")).hexdigest()
+            archive_destination = os.path.join(archive_root, archive_id)
+            if os.path.lexists(archive_destination):
+                return {"ok": True, "legacy": True, "restored_files": len(entries),
+                        "message": "该旧版迁移包已归档；现用历史、预测和权重均未改动。"}
+            os.replace(stage_files, archive_destination)
+            return {"ok": True, "legacy": True, "restored_files": len(entries),
+                    "message": "旧版数据已独立归档；未覆盖现用历史、预测记录或正式权重。"}
+
+        _validate_staged_payloads(stage_files, entries)
+
         # Reject file/parent collisions before modifying live data.
         for name in entries:
             parent = os.path.dirname(name)
@@ -566,9 +724,8 @@ def _restore_backup_source(source):
                     raise ValueError("备份路径存在文件与目录冲突")
                 parent = os.path.dirname(parent)
 
-        # Only after every entry is verified do we begin replacing app data.
+        operations = []
         for name in sorted(entries):
-            staged_path = os.path.join(stage_files, *name.split("/"))
             destination = os.path.join(_DATA_DIR, *name.split("/"))
             if os.path.commonpath([_DATA_DIR, os.path.abspath(destination)]) != _DATA_DIR:
                 raise ValueError("备份目标路径越界")
@@ -581,52 +738,56 @@ def _restore_backup_source(source):
                         raise ValueError("恢复目标路径包含符号链接")
                     if os.path.exists(current) and not os.path.isdir(current):
                         raise ValueError("恢复目标父路径不是目录")
-            os.makedirs(os.path.dirname(destination), exist_ok=True)
             if os.path.islink(destination) or (os.path.exists(destination) and not os.path.isfile(destination)):
                 raise ValueError("恢复目标不是普通文件")
             existed = os.path.isfile(destination)
             old_path = os.path.join(rollback_dir, *name.split("/"))
             if existed:
                 os.makedirs(os.path.dirname(old_path), exist_ok=True)
-            if existed:
-                # Record the rollback only after the original file was moved
-                # successfully. If that first replace fails, the live file is
-                # still in place and must never be removed by rollback.
-                os.replace(destination, old_path)
-                replaced.append((destination, old_path))
+                shutil.copy2(destination, old_path)
+                with open(old_path, "rb") as saved:
+                    os.fsync(saved.fileno())
+            operations.append({"path": name, "existed": existed})
+
+        journal = {"version": 1, "state": "applying", "operations": operations}
+        _write_restore_journal(staging, journal)
+        try:
+            for name in sorted(entries):
+                staged_path = os.path.join(stage_files, *name.split("/"))
+                destination = os.path.join(_DATA_DIR, *name.split("/"))
+                os.makedirs(os.path.dirname(destination), exist_ok=True)
+                os.replace(staged_path, destination)
+            journal["state"] = "committed"
+            _write_restore_journal(staging, journal)
+        except BaseException:
+            errors = _rollback_restore(_DATA_DIR, staging, journal)
+            if errors:
+                rollback_errors.extend(errors)
             else:
-                # If installing a new file fails, rollback may safely remove
-                # only a destination created by this restore attempt.
-                replaced.append((destination, None))
-            os.replace(staged_path, destination)
+                shutil.rmtree(staging, ignore_errors=True)
+                staging = None
+            raise
+
         return {"ok": True, "restored_files": len(entries),
                 "restored_bytes": extracted_total,
-                "message": "完整备份校验通过并恢复成功；未删除备份中不存在的额外文件"}
-    except Exception as exc:
-        for destination, old_path in reversed(replaced):
-            try:
-                if old_path is not None:
-                    if os.path.lexists(old_path):
-                        os.makedirs(os.path.dirname(destination), exist_ok=True)
-                        os.replace(old_path, destination)
-                    else:
-                        # Never delete a possibly newer destination when the
-                        # rollback copy itself is unexpectedly missing.
-                        rollback_errors.append("回滚副本缺失：" + old_path)
-                elif os.path.isfile(destination):
-                    os.remove(destination)
-            except Exception as rollback_exc:
-                rollback_errors.append("%s：%s" % (destination, rollback_exc))
-        message = str(exc) + "；已尝试回滚本次写入"
-        if rollback_errors:
-            message += "；回滚未能完整完成，暂存目录已保留以便人工恢复：" + str(staging)
-            message += "；回滚错误：" + " | ".join(rollback_errors)
-        return {"ok": False, "restored_files": 0, "message": message}
+                "message": "完整备份内容校验通过并恢复成功；恢复日志已提交。"}
+    except BaseException as exc:
+        if isinstance(exc, Exception):
+            message = str(exc)
+            if rollback_errors:
+                message += "；恢复未完整回滚，暂存目录已保留：" + str(staging)
+                message += "；回滚错误：" + " | ".join(rollback_errors)
+            return {"ok": False, "restored_files": 0, "message": message}
+        raise
     finally:
-        # A failed rollback must retain the only remaining copies of original
-        # files. Never remove the staging directory while recovery is needed.
         if staging and os.path.isdir(staging) and not rollback_errors:
-            shutil.rmtree(staging, ignore_errors=True)
+            try:
+                with open(os.path.join(staging, "journal.json"), "r", encoding="utf-8") as stream:
+                    state = json.load(stream).get("state")
+                if state in ("committed", "applying"):
+                    shutil.rmtree(staging, ignore_errors=True)
+            except Exception:
+                pass
 
 
 def _json_call(method, *args):
