@@ -806,6 +806,9 @@ class BackupRestoreTests(unittest.TestCase):
             self.assertTrue(result["ok"], result)
             with zipfile.ZipFile(backup_path, "r") as archive:
                 self.assertFalse(any(name.startswith("restore_quarantine/") for name in archive.namelist()))
+        encoded = service.export_backup_base64()
+        with zipfile.ZipFile(io.BytesIO(base64.b64decode(encoded)), "r") as archive:
+            self.assertFalse(any(name.startswith("restore_quarantine/") for name in archive.namelist()))
 
     def test_restore_rejects_backup_with_head_without_blind_ledger(self):
         engine.save_history([self._row()])
