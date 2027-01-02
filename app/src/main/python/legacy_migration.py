@@ -144,7 +144,6 @@ def export_pydroid_backup(source_dir, output_path):
     if os.path.lexists(output_path):
         raise ValueError("备份输出文件已存在，为保护原文件拒绝覆盖")
     selected = {}
-    selected_sources = set()
     unselected_aliases = []
     for target, aliases in FILE_ALIASES.items():
         candidates = [
@@ -174,9 +173,10 @@ def export_pydroid_backup(source_dir, output_path):
             if chosen is None:
                 chosen = candidates[0]
             selected[target] = chosen[1]
-            selected_sources.add(os.path.realpath(chosen[1]))
+            already_reported = {item["path"] for item in unselected_aliases}
             for alias, candidate in candidates:
-                if os.path.realpath(candidate) != os.path.realpath(chosen[1]):
+                if (os.path.realpath(candidate) != os.path.realpath(chosen[1])
+                        and alias not in already_reported):
                     unselected_aliases.append({"path": alias, "reason": "alternate_source_preserved"})
     if "lottery_history_v33.json" not in selected:
         raise ValueError("未找到历史开奖文件（lottery_history_v33.json / v32.json / lottery_history.json）")
