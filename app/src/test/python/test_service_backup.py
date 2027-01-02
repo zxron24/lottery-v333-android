@@ -102,8 +102,10 @@ class BackupRestoreTests(unittest.TestCase):
         self.assertEqual([row["issue"] for row in engine.load_history()], [2026001])
 
     def _row(self, issue=2026001):
+        year, sequence = divmod(int(issue), 1000)
+        draw_date = datetime(year, 1, 1) + timedelta(days=sequence - 1)
         return {
-            "issue": issue, "date": "2026-01-01",
+            "issue": issue, "date": draw_date.strftime("%Y-%m-%d"),
             "main": [1, 2, 3, 4, 5, 6], "special": 7,
         }
 
