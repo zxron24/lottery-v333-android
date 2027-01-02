@@ -354,7 +354,7 @@ class BackupRestoreTests(unittest.TestCase):
 
         def interrupt_install_and_rollback(source, destination):
             source = str(source)
-            if os.path.basename(source) == "lottery_history_v33.json":
+            if os.path.basename(source).startswith("lottery_history_v33.json"):
                 if os.path.basename(os.path.dirname(source)) == "new":
                     raise OSError("simulated install failure")
                 if "old" in source.split(os.sep):
