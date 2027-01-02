@@ -4,6 +4,8 @@ import base64
 import io
 import json
 import os
+import subprocess
+import sys
 import tempfile
 import unittest
 import zipfile
@@ -823,6 +825,16 @@ class BackupRestoreTests(unittest.TestCase):
             restored = service.restore_backup_file(backup_path)
             self.assertFalse(restored["ok"])
             self.assertIn("必须同时存在", restored["message"])
+
+
+    def test_legacy_migration_cli_help_explains_archive_only_semantics(self):
+        completed = subprocess.run(
+            [sys.executable, legacy_migration.__file__, "--help"],
+            check=False, capture_output=True, text=True,
+        )
+        self.assertEqual(completed.returncode, 0, completed.stderr)
+        self.assertIn("旧版归档ZIP", completed.stdout)
+        self.assertIn("不覆盖现用历史", completed.stdout)
 
 
 if __name__ == "__main__":
