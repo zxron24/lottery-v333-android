@@ -8,6 +8,7 @@ import tempfile
 import unittest
 import zipfile
 from unittest.mock import patch
+from datetime import datetime, timedelta
 
 import lottery_v33_3 as engine
 import service
@@ -103,6 +104,29 @@ class BackupRestoreTests(unittest.TestCase):
             "issue": issue, "date": "2026-01-01",
             "main": [1, 2, 3, 4, 5, 6], "special": 7,
         }
+
+    def test_learning_status_reports_frozen_blind_experiment_compatibility_without_mutation(self):
+        rows = []
+        first_day = datetime(2025, 1, 1)
+        for index in range(120):
+            rows.append({
+                "issue": 2025001 + index,
+                "date": (first_day + timedelta(days=index)).strftime("%Y-%m-%d"),
+                "main": [1, 2, 3, 4, 5, 6],
+                "special": 7,
+            })
+        self.assertTrue(engine.start_experiment(rows, "开始盲测"))
+        with open(engine.LEDGER, "rb") as stream:
+            before = stream.read()
+        compatible = service.get_learning_status()["blind_experiment"]
+        self.assertTrue(compatible["active"])
+        self.assertTrue(compatible["compatible"])
+        with patch.object(engine, "code_hash", return_value="different-code-hash"):
+            incompatible = service.get_learning_status()["blind_experiment"]
+        self.assertFalse(incompatible["compatible"])
+        self.assertIn("已保留", incompatible["message"])
+        with open(engine.LEDGER, "rb") as stream:
+            self.assertEqual(stream.read(), before)
 
     def test_engine_backup_retention_is_bounded_per_source_file(self):
         source = os.path.join(self.temp.name, "retention-source.json")
