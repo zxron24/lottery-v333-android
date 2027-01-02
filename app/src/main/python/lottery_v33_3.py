@@ -66,16 +66,16 @@ def backup_file(path):
     stamp = datetime.now().strftime("%Y%m%d_%H%M%S_%f")
     backup_path = os.path.join(BACKUP_DIR, basename + "." + stamp + ".bak")
     shutil.copy2(path, backup_path)
-    # Bound backup growth while retaining a useful rollback window per source file.
-    # Prune only after the new backup copy has been created successfully.
-    prefix = basename + "."
+    # Bound backup growth per exact source filename. The embedded timestamp,
+    # not source mtime, determines age; .head files have their own retention set.
+    pattern = re.compile(re.escape(basename) + r"\.\d{8}_\d{6}_\d{6}\.bak")
     candidates = []
     for name in os.listdir(BACKUP_DIR):
-        if name.startswith(prefix) and name.endswith(".bak"):
+        if pattern.fullmatch(name):
             candidate = os.path.join(BACKUP_DIR, name)
             if os.path.isfile(candidate) and not os.path.islink(candidate):
                 candidates.append(candidate)
-    candidates.sort(key=lambda item: (os.path.getmtime(item), os.path.basename(item)))
+    candidates.sort(key=os.path.basename)
     for stale in candidates[:-20]:
         try:
             os.remove(stale)
@@ -131,7 +131,10 @@ def normalize_record(obj):
     if not isinstance(obj, dict):
         return None
     try:
-        issue = to_int_issue(obj.get("issue", obj.get("期号")))
+        issue_raw = obj.get("issue", obj.get("期号"))
+        if isinstance(issue_raw, float) and issue_raw.is_integer():
+            issue_raw = int(issue_raw)
+        issue = to_int_issue(issue_raw)
         main = obj.get("main", obj.get("numbers", obj.get("平码", [])))
         special_raw = obj.get("special", obj.get("特码"))
         if isinstance(special_raw, bool):
