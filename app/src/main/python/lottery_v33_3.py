@@ -134,12 +134,21 @@ def normalize_record(obj):
         issue = to_int_issue(obj.get("issue", obj.get("期号")))
         main = obj.get("main", obj.get("numbers", obj.get("平码", [])))
         special_raw = obj.get("special", obj.get("特码"))
-        if isinstance(special_raw, bool) or isinstance(special_raw, float):
+        if isinstance(special_raw, bool):
             return None
+        if isinstance(special_raw, float):
+            if not math.isfinite(special_raw) or not special_raw.is_integer():
+                return None
+            special_raw = int(special_raw)
         if isinstance(main, str):
             main = [x for x in main.replace("，", ",").replace(" ", ",").split(",") if x]
-        elif any(isinstance(x, bool) or isinstance(x, float) for x in main):
-            return None
+        else:
+            if any(isinstance(x, bool) for x in main):
+                return None
+            if any(isinstance(x, float) and (
+                    not math.isfinite(x) or not x.is_integer()) for x in main):
+                return None
+            main = [int(x) if isinstance(x, float) else x for x in main]
         main = [int(x) for x in main]
         special = int(special_raw)
     except Exception:
