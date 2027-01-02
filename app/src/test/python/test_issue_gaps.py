@@ -82,6 +82,12 @@ class IssueGapTests(unittest.TestCase):
         self.assertIsNotNone(e.issue_problem(row(202701, "2027-01-01")))
         self.assertIsNotNone(e.issue_problem(row(367, "2026-01-01")))
 
+    def test_data_validation_reports_nonstandard_short_issue(self):
+        e.save_history([row(202701, "2027-01-01")])
+        result = service.validate_data()
+        self.assertFalse(result["ok"])
+        self.assertIn("短期号必须在1—366范围内", result["date_errors"][0])
+
     def test_full_issue_import_without_date_is_rejected_atomically(self):
         payload = json.dumps([row(2027001, "")])
         result = service.import_payload(payload, "history.json")

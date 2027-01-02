@@ -285,12 +285,12 @@ def validate_data():
         for row in rows:
             issue = int(row["issue"])
             date = engine.parse_date(row.get("date"))
+            problem = engine.issue_problem(row)
+            if problem:
+                format_errors.append("%s期号异常：%s" % (issue, problem))
             if issue >= 1000000:
                 year, seq = divmod(issue, 1000)
                 by_year.setdefault(year, set()).add(seq)
-                problem = engine.issue_problem(row)
-                if problem:
-                    format_errors.append("%s期号异常：%s" % (issue, problem))
             else:
                 # Legacy short issue IDs cannot safely be compared with YYYYNNN sequences.
                 continue
