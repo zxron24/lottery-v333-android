@@ -105,7 +105,17 @@ class MainActivity : Activity() {
         Thread {
             val result = try { service?.callAttr("learning_status_json")?.toString() ?: "服务未启动" }
                 catch (e: Exception) { e.toString() }
-            runOnUiThread { output.text = "机器人学习状态\n$result\n\n候选权重不会未经评估和人工批准自动替换正式权重。" }
+            val blindMessage = try {
+                org.json.JSONObject(result).optJSONObject("blind_experiment")?.optString("message")
+                    ?.takeIf { it.isNotBlank() }
+            } catch (_: Exception) { null }
+            val display = buildString {
+                append("机器人学习状态\n")
+                append(result)
+                if (blindMessage != null) append("\n\n盲测实验状态：\n").append(blindMessage)
+                append("\n\n候选权重不会未经评估和人工批准自动替换正式权重。")
+            }
+            runOnUiThread { output.text = display }
         }.start()
     }
 
@@ -272,7 +282,9 @@ class MainActivity : Activity() {
                 val raw = service?.callAttr("restore_backup_file_json", temp.absolutePath)?.toString()
                     ?: throw IllegalStateException("恢复服务未启动")
                 val result = org.json.JSONObject(raw)
-                if (result.optBoolean("ok")) {
+                if (result.optBoolean("legacy")) {
+                    result.optString("message", "旧版数据已独立归档；现用数据未覆盖。")
+                } else if (result.optBoolean("ok")) {
                     "完整备份恢复成功：${result.optInt("restored_files")} 个文件。请检查数据状态。"
                 } else {
                     "备份恢复失败：${result.optString("message")}"
