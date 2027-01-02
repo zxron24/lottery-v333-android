@@ -202,6 +202,43 @@ class BackupRestoreTests(unittest.TestCase):
         with open(engine.HISTORY_FILE, "rb") as stream:
             self.assertEqual(stream.read(), before)
 
+    def test_restore_preserves_recovery_copy_if_rollback_is_interrupted(self):
+        engine.save_history([self._row(2026001)])
+        backup = base64.b64decode(service.export_backup_base64())
+        backup_path = os.path.join(self.temp.name, "rollback-interrupt-source.zip")
+        with open(backup_path, "wb") as stream:
+            stream.write(backup)
+        engine.save_history([self._row(2026003)])
+
+        real_replace = os.replace
+
+        def interrupt_install_and_rollback(source, destination):
+            source = str(source)
+            if os.path.basename(source) == "lottery_history_v33.json":
+                if os.path.basename(os.path.dirname(source)) == "new":
+                    raise OSError("simulated install failure")
+                if "old" in source.split(os.sep):
+                    raise KeyboardInterrupt("simulated interruption during rollback")
+            return real_replace(source, destination)
+
+        with patch("service.os.replace", side_effect=interrupt_install_and_rollback):
+            with self.assertRaises(KeyboardInterrupt):
+                service.restore_backup_file(backup_path)
+
+        recovery_dirs = [name for name in os.listdir(self.temp.name)
+                         if name.startswith(".lottery_restore_")]
+        self.assertEqual(len(recovery_dirs), 1)
+        staging = os.path.join(self.temp.name, recovery_dirs[0])
+        with open(os.path.join(staging, "journal.json"), "r", encoding="utf-8") as stream:
+            journal = json.load(stream)
+        self.assertEqual(journal["state"], "applying")
+        recovery_copy = os.path.join(
+            staging, "old", "lottery_history_v33.json"
+        )
+        self.assertTrue(os.path.isfile(recovery_copy))
+        with open(recovery_copy, "rb") as stream:
+            self.assertTrue(stream.read())
+
     def test_initialize_recovers_interrupted_restore_from_journal(self):
         engine.save_history([self._row(2026001)])
         original = open(engine.HISTORY_FILE, "rb").read()
