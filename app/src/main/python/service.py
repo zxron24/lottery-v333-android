@@ -914,8 +914,38 @@ def get_learning_status():
                 meta = json.load(f)
         except Exception:
             meta = {}
+    blind_status = {
+        "active": False, "compatible": None, "samples": 0, "planned": None,
+        "message": "当前没有进行中的独立盲测实验",
+    }
+    try:
+        experiment, ledger_records = engine.experiment()
+        if experiment:
+            code_compatible = experiment.get("code") == engine.code_hash()
+            environment_compatible = experiment.get("env") == engine.env_versions()
+            blind_status = {
+                "active": True,
+                "compatible": bool(code_compatible and environment_compatible),
+                "code_compatible": code_compatible,
+                "environment_compatible": environment_compatible,
+                "samples": engine.blind_sample_count(ledger_records),
+                "planned": experiment.get("n"),
+                "experiment_id": experiment.get("id"),
+                "message": (
+                    "盲测实验与当前代码及依赖兼容，可以继续。"
+                    if code_compatible and environment_compatible else
+                    "旧盲测台账已保留，但冻结代码或依赖版本与当前版本不同，不能继续该实验。"
+                    "请先单独导出台账归档；不要用旧备份覆盖当前历史或台账。"
+                ),
+            }
+    except Exception as exc:
+        blind_status = {
+            "active": None, "compatible": False, "samples": None, "planned": None,
+            "message": "盲测台账无法通过完整性检查，已停止读取；原文件未改动：" + str(exc),
+        }
     return {"ok": True, "candidate_ready": candidate, "research_report": research,
             "candidate_evaluated": evaluation,
+            "blind_experiment": blind_status,
             "last_sync": meta.get("synced_at"), "latest_remote_issue": meta.get("latest_issue"),
             "message": "学习模块可用；候选权重必须经评估和人工批准才可生效"}
 
