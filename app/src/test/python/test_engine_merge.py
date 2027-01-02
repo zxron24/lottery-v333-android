@@ -27,6 +27,12 @@ class MergeTests(unittest.TestCase):
         self.assertIsNone(e.normalize_record(dict(base, main=[True, 2, 3, 4, 5, 6])))
         self.assertIsNone(e.normalize_record(dict(base, special=7.5)))
         self.assertIsNone(e.normalize_record(dict(base, main=[1, 2, 3, 4, 5.5, 6])))
+        # Legacy JSON may encode mathematically integral values as 7.0.
+        normalized_legacy = e.normalize_record(dict(
+            base, special=7.0, main=[1.0, 2.0, 3.0, 4.0, 5.0, 6.0]))
+        self.assertIsNotNone(normalized_legacy)
+        self.assertEqual(normalized_legacy["special"], 7)
+        self.assertEqual(normalized_legacy["main"], [1, 2, 3, 4, 5, 6])
         with self.assertRaises(ValueError):
             e.validate_record(dict(base, special=7.5))
         with self.assertRaises(ValueError):
