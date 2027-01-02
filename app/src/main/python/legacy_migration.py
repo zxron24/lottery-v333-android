@@ -21,7 +21,7 @@ FILE_ALIASES = {
         "lottery_history_v33.json", "lottery_history_v32.json", "lottery_history.json",
     ),
     "prediction_records_v33.json": (
-        "prediction_records_v33.json", "prediction_records_v32.json",
+        "prediction_records_v33.json", "prediction_records_v32.json", "prediction_records.json",
     ),
     "system_config_v33.json": (
         "system_config_v33.json", "system_config_v32.json",
@@ -34,7 +34,7 @@ FILE_ALIASES = {
         "bayes_research_report_v33.json", "bayes_research_report_v32.json",
     ),
     "auto_learning_report_v33.json": (
-        "auto_learning_report_v33.json", "auto_learning_report_v32.json",
+        "auto_learning_report_v33.json", "auto_learning_report_v32.json", "auto_learning_report_v3.json",
     ),
     "auto_data_source_v333.json": (
         "auto_data_source_v333.json", "auto_data_source_v332.json",
@@ -48,7 +48,7 @@ FILE_ALIASES = {
     "blind_ledger.jsonl": ("blind_ledger.jsonl",),
     "blind_ledger.jsonl.head": ("blind_ledger.jsonl.head",),
 }
-BACKUP_DIR_ALIASES = ("lottery_backup_v33", "lottery_backup_v32")
+BACKUP_DIR_ALIASES = ("lottery_backup", "lottery_backup_v33", "lottery_backup_v32")
 
 
 def _safe_regular_file(path):
@@ -128,12 +128,40 @@ def export_pydroid_backup(source_dir, output_path):
     if os.path.lexists(output_path):
         raise ValueError("备份输出文件已存在，为保护原文件拒绝覆盖")
     selected = {}
+    selected_sources = set()
+    unselected_aliases = []
     for target, aliases in FILE_ALIASES.items():
-        for alias in aliases:
-            candidate = os.path.join(source_dir, alias)
-            if _safe_regular_file(candidate):
-                selected[target] = candidate
-                break
+        candidates = [
+            (alias, os.path.join(source_dir, alias))
+            for alias in aliases
+            if _safe_regular_file(os.path.join(source_dir, alias))
+        ]
+        if candidates:
+            # Prefer a non-empty, parseable candidate over an empty placeholder.
+            # Keep every alternate source in the archive as well; never silently
+            # discard a populated V3.2 file merely because an empty V3.3 file exists.
+            chosen = None
+            for alias, candidate in candidates:
+                try:
+                    if os.path.getsize(candidate) == 0:
+                        continue
+                    if target.endswith(".json"):
+                        value = _validate_json_source(candidate, target)
+                        if value in ([], {}):
+                            continue
+                    chosen = (alias, candidate)
+                    break
+                except Exception:
+                    # Preserve malformed/unknown alternates in the archive and
+                    # report them; validation of the selected primary remains strict.
+                    unselected_aliases.append({"path": alias, "reason": "alternate_not_selected_or_invalid"})
+            if chosen is None:
+                chosen = candidates[0]
+            selected[target] = chosen[1]
+            selected_sources.add(os.path.realpath(chosen[1]))
+            for alias, candidate in candidates:
+                if os.path.realpath(candidate) != os.path.realpath(chosen[1]):
+                    unselected_aliases.append({"path": alias, "reason": "alternate_source_preserved"})
     if "lottery_history_v33.json" not in selected:
         raise ValueError("未找到历史开奖文件（lottery_history_v33.json / v32.json / lottery_history.json）")
 
@@ -144,6 +172,12 @@ def export_pydroid_backup(source_dir, output_path):
             _validate_json_source(source_path, target)
 
     entries = dict(selected)
+    # Preserve alternate versioned files under their original basename so an
+    # archive remains a complete historical record, even where aliases collide.
+    for item in unselected_aliases:
+        candidate = os.path.join(source_dir, item["path"])
+        if _safe_regular_file(candidate):
+            entries.setdefault("legacy_sources/" + item["path"], candidate)
     for directory in BACKUP_DIR_ALIASES:
         base = os.path.join(source_dir, directory)
         if not os.path.isdir(base) or os.path.islink(base):
@@ -221,6 +255,7 @@ def export_pydroid_backup(source_dir, output_path):
             manifest = {
                 "format": BACKUP_FORMAT, "version": 1,
                 "file_count": len(files), "total_bytes": written, "files": files,
+                "unrecognized_or_skipped": unselected_aliases,
             }
             archive.writestr("manifest.json", json.dumps(
                 manifest, ensure_ascii=False, sort_keys=True
