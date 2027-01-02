@@ -195,6 +195,39 @@ class BackupRestoreTests(unittest.TestCase):
                 manifest = json.loads(archive.read("manifest.json"))
                 self.assertIn("unrecognized_or_skipped", manifest)
 
+    def test_legacy_archive_reports_nested_and_top_level_symlinks(self):
+        with tempfile.TemporaryDirectory() as source_dir, tempfile.TemporaryDirectory() as archive_dir:
+            with open(os.path.join(source_dir, "lottery_history_v32.json"), "w", encoding="utf-8") as stream:
+                json.dump([self._row(2025001)], stream)
+            backup_dir = os.path.join(source_dir, "lottery_backup")
+            os.makedirs(backup_dir)
+            external = os.path.join(archive_dir, "outside.txt")
+            with open(external, "w", encoding="utf-8") as stream:
+                stream.write("outside")
+            try:
+                os.symlink(external, os.path.join(source_dir, "linked-data.json"))
+                os.symlink(external, os.path.join(backup_dir, "linked-backup.json"))
+            except (OSError, NotImplementedError):
+                self.skipTest("symlink creation is unavailable")
+            output = os.path.join(archive_dir, "legacy.zip")
+            legacy_migration.export_pydroid_backup(source_dir, output)
+            with zipfile.ZipFile(output, "r") as archive:
+                manifest = json.loads(archive.read("manifest.json"))
+            skipped = {(item["path"], item["reason"]) for item in manifest["unrecognized_or_skipped"]}
+            self.assertIn(("linked-data.json", "symbolic_link_not_followed"), skipped)
+            self.assertIn(("lottery_backup/linked-backup.json", "symbolic_link_not_followed"), skipped)
+
+    def test_legacy_export_rejects_archives_that_restore_would_reject(self):
+        with tempfile.TemporaryDirectory() as source_dir, tempfile.TemporaryDirectory() as archive_dir:
+            with open(os.path.join(source_dir, "lottery_history_v32.json"), "w", encoding="utf-8") as stream:
+                json.dump([self._row(2025001)], stream)
+            with open(os.path.join(source_dir, "unclassified.bin"), "wb") as stream:
+                stream.write(b"0" * (1024 * 1024))
+            output = os.path.join(archive_dir, "legacy.zip")
+            with self.assertRaisesRegex(ValueError, "压缩比超过恢复安全限制"):
+                legacy_migration.export_pydroid_backup(source_dir, output)
+            self.assertFalse(os.path.exists(output))
+
     def test_restore_rejects_semantically_invalid_history_with_valid_manifest(self):
         engine.save_history([self._row(2026003)])
         before = open(engine.HISTORY_FILE, "rb").read()
