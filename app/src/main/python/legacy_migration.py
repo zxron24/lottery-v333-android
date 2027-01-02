@@ -12,7 +12,7 @@ import stat
 import tempfile
 import zipfile
 
-BACKUP_FORMAT = "lottery-v3333-full-backup"
+BACKUP_FORMAT = "lottery-v3333-legacy-archive"
 MAX_BYTES = 100 * 1024 * 1024
 
 # Canonical target name -> accepted source names, in preference order.
