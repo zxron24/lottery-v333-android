@@ -2,7 +2,7 @@ name: Android build validation
 on:
   workflow_dispatch:
   push:
-    branches: [ main, v333-unified ] # validate unified acceptance, migration archive preservation, and app-private file IO isolation tests
+    branches: [ main, v333-unified ] # validate unified acceptance, migration archive preservation, backup limit parity, and fixed signing
 concurrency:
   group: android-validation-${{ github.ref }}
   cancel-in-progress: true
