@@ -1777,12 +1777,7 @@ def merge_remote_history(local_rows, remote_rows):
     result = sorted(merged.values(), key=lambda x: x["issue"])
     if check_dates(result):
         raise ValueError("合并后历史日期重复或倒序，拒绝保存")
-    new_rows = [row for row in result
-                if int(row["issue"]) not in local
-                and (parse_date(row.get("date")) is not None)
-                and parse_date(row.get("date")).date() > latest_date.date()]
-    gaps = detect_issue_gaps(latest_local, new_rows)
-    return result, added, gaps
+    return result, added
 
 
 def auto_update_history(rows=None, fetcher=None):
@@ -1797,7 +1792,17 @@ def auto_update_history(rows=None, fetcher=None):
     fetcher = fetcher or fetch_remote_draws
     remote_rows, source_hash = fetcher()
     history_audit = audit_remote_history(rows, remote_rows)
-    merged, added, issue_gaps = merge_remote_history(rows, remote_rows)
+    merged, added = merge_remote_history(rows, remote_rows)
+    issue_gaps = []
+    if rows:
+        latest_local = max(rows, key=lambda item: int(item["issue"]))
+        latest_date = parse_date(latest_local.get("date"))
+        new_rows = [row for row in merged
+                    if int(row["issue"]) not in {int(item["issue"]) for item in rows}
+                    and parse_date(row.get("date")) is not None
+                    and latest_date is not None
+                    and parse_date(row.get("date")).date() > latest_date.date()]
+        issue_gaps = detect_issue_gaps(latest_local, new_rows)
     if added:
         save_history(merged)
     # 保存只读历史对照报告；不覆盖本地号码，也不触碰盲测台账。
