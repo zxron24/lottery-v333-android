@@ -1,6 +1,8 @@
 # -*- coding: utf-8 -*-
 """Regression tests for prediction issue sequencing and settlement."""
 import datetime
+import json
+import os
 import tempfile
 import unittest
 from unittest.mock import patch
@@ -168,6 +170,58 @@ class PredictionServiceTests(unittest.TestCase):
         self.assertEqual(result["checked"], 0)
         self.assertEqual(result["duplicate_issue_count"], 1)
         self.assertEqual(result["duplicate_issues"], [2026364])
+
+
+    def test_remote_update_is_idempotent_and_quarantines_conflicts_without_rewriting_local_draws(self):
+        local = self._draw(2026363, "2026-12-29", 7)
+        conflicting_same_day = self._draw(2026363, "2026-12-29", 8)
+        next_draw = self._draw(2026364, "2026-12-30", 9)
+        engine.save_history([local])
+        engine.ledger_add({"type": "test_marker", "value": "must remain unchanged"})
+        with open(engine.LEDGER, "rb") as stream:
+            ledger_before = stream.read()
+        with open(engine.LEDGER + ".head", "rb") as stream:
+            head_before = stream.read()
+
+        def fixed_remote_source():
+            engine.AUTO_LAST_SOURCE_URL = "https://example.invalid/verified-draws.json"
+            return [conflicting_same_day, next_draw], "a" * 64
+
+        first = engine.auto_update_history(engine.load_history(), fetcher=fixed_remote_source)
+        self.assertEqual(first["added"], 1)
+        self.assertEqual(len(first["conflicts"]), 1)
+        saved = engine.load_history()
+        self.assertEqual([row["issue"] for row in saved], [2026363, 2026364])
+        self.assertEqual(saved[0]["special"], 7)
+        self.assertEqual(saved[1]["special"], 9)
+
+        second = engine.auto_update_history(engine.load_history(), fetcher=fixed_remote_source)
+        self.assertEqual(second["added"], 0)
+        self.assertEqual(second["total"], 2)
+        self.assertEqual(len(second["conflicts"]), 1)
+        self.assertEqual(engine.load_history(), saved)
+        with open(engine.LEDGER, "rb") as stream:
+            self.assertEqual(stream.read(), ledger_before)
+        with open(engine.LEDGER + ".head", "rb") as stream:
+            self.assertEqual(stream.read(), head_before)
+
+        with open(engine.AUTO_CONFLICT_FILE, "r", encoding="utf-8") as stream:
+            conflict_report = json.load(stream)
+        self.assertEqual(conflict_report["count"], 1)
+        with open(engine.AUTO_META_FILE, "r", encoding="utf-8") as stream:
+            sync_meta = json.load(stream)
+        self.assertEqual(sync_meta["source_sha256"], "a" * 64)
+        self.assertEqual(sync_meta["latest_issue"], 2026364)
+
+    def test_sync_failure_does_not_audit_or_generate_prediction(self):
+        with patch.object(engine, "auto_update_history", side_effect=RuntimeError("remote source unavailable")), \
+             patch.object(service, "audit_predictions") as audit, \
+             patch.object(service, "generate_next_prediction") as prediction:
+            result = json.loads(service.sync_json())
+        self.assertFalse(result["ok"])
+        self.assertIn("remote source unavailable", result["message"])
+        audit.assert_not_called()
+        prediction.assert_not_called()
 
 
 if __name__ == "__main__":
