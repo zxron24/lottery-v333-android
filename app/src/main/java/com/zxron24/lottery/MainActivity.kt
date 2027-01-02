@@ -283,7 +283,7 @@ class MainActivity : Activity() {
     private fun restoreBackupFile(uri: Uri) {
         AlertDialog.Builder(this)
             .setTitle("确认恢复完整备份")
-            .setMessage("完整备份会覆盖备份中包含的本地文件；旧版 Pydroid 迁移包只会独立归档，不会覆盖现用历史、预测记录或正式权重。建议先导出当前完整备份。系统会自动识别备份类型。是否继续？")
+            .setMessage("完整备份会覆盖备份中包含的本地文件；当前版本生成的 Pydroid 旧版归档包只会独立归档，不会覆盖现用历史、预测记录或正式权重。注意：早期版本生成的迁移 ZIP 可能使用完整备份格式，导入会覆盖本地文件，请勿使用；请用当前迁移脚本重新生成归档包。建议先导出当前完整备份。系统会自动识别格式。是否继续？")
             .setNegativeButton("取消", null)
             .setPositiveButton("恢复") { _, _ -> performBackupRestore(uri) }
             .show()
