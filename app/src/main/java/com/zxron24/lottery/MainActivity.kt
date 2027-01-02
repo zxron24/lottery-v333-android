@@ -117,7 +117,8 @@ class MainActivity : Activity() {
                                 append("\n预测开奖核对：\n")
                                 append("已核对：").append(audit.optInt("checked")).append(" 期；十二码命中：")
                                     .append(audit.optInt("number_hit_count")).append(" 期；六肖命中：")
-                                    .append(audit.optInt("zodiac_hit_count")).append(" 期\n")
+                                    .append(audit.optInt("zodiac_hit_count")).append(" 期（生肖有效核对 ")
+                                    .append(audit.optInt("zodiac_checked_count")).append(" 期）\n")
                             }
                             val prediction = data.optJSONObject("prediction")
                             if (prediction != null) {
@@ -405,6 +406,8 @@ class MainActivity : Activity() {
                     text.append("十二码命中：").append(data.optInt("number_hit_count"))
                         .append(" 期；命中率：").append(if (data.isNull("number_hit_rate")) "暂无" else data.optDouble("number_hit_rate").toString() + "%").append("\n")
                     text.append("六肖命中：").append(data.optInt("zodiac_hit_count"))
+                        .append(" 期；有效生肖核对：").append(data.optInt("zodiac_checked_count"))
+                        .append(" 期；缺少开奖日期无法判断：").append(data.optInt("zodiac_unavailable_count"))
                         .append(" 期；命中率：").append(if (data.isNull("zodiac_hit_rate")) "暂无" else data.optDouble("zodiac_hit_rate").toString() + "%").append("\n\n")
                     text.append(data.optString("message")).append("\n\n最近核对记录：\n")
                     val arr = data.optJSONArray("latest")
@@ -413,7 +416,7 @@ class MainActivity : Activity() {
                         text.append("第").append(item.optLong("issue")).append("期：特码 ")
                             .append(item.optInt("actual_special")).append("；十二码命中 ")
                             .append(if (item.optBoolean("number_hit")) "是" else "否")
-                            .append("；六肖命中 ").append(if (item.optBoolean("zodiac_hit")) "是" else "否").append("\n")
+                            .append("；六肖命中 ").append(if (item.isNull("zodiac_hit")) "无法判断（缺开奖日期）" else if (item.optBoolean("zodiac_hit")) "是" else "否").append("\n")
                     }
                     text.append("\n说明：十二码只按特码核对；六肖按特码对应生肖核对。")
                     output.text = text.toString()
