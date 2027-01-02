@@ -88,11 +88,51 @@ class IssueGapTests(unittest.TestCase):
         self.assertFalse(result["ok"])
         self.assertIn("短期号必须在1—366范围内", result["date_errors"][0])
 
-    def test_full_issue_import_without_date_is_rejected_atomically(self):
-        payload = json.dumps([row(2027001, "")])
+    def test_full_issue_import_with_blank_historical_date_is_allowed(self):
+        payload = json.dumps([row(2027001, ""), row(2027002, "2027-01-02")])
         result = service.import_payload(payload, "history.json")
-        self.assertFalse(result["ok"])
-        self.assertEqual([], e.load_history())
+        self.assertTrue(result["ok"], result)
+        saved = e.load_history()
+        self.assertEqual([2027001, 2027002], [item["issue"] for item in saved])
+        self.assertEqual("", saved[0]["date"])
+
+    def test_sync_with_no_new_draws_preserves_blank_date_history_byte_for_byte(self):
+        rows = [row(2027001, ""), row(2027002, ""),
+                row(2027003, "2027-01-03"), row(2027004, "")]
+        e.save_history(rows)
+        with open(e.HISTORY_FILE, "rb") as stream:
+            before = stream.read()
+        result = self.sync([row(2027001, "2027-01-01"),
+                            row(2027002, "2027-01-02"),
+                            row(2027003, "2027-01-03"),
+                            row(2027004, "2027-01-04")])
+        with open(e.HISTORY_FILE, "rb") as stream:
+            after = stream.read()
+        self.assertEqual(0, result["added"])
+        self.assertEqual(before, after)
+        self.assertEqual(4, len(e.load_history()))
+
+    def test_sync_keeps_all_short_issue_rows_when_dates_are_missing(self):
+        rows = [row(issue, "") for issue in range(300, 500)]
+        e.save_history(rows)
+        with open(e.HISTORY_FILE, "rb") as stream:
+            before = stream.read()
+        result = self.sync([row(2027001, "2027-01-01")])
+        with open(e.HISTORY_FILE, "rb") as stream:
+            after = stream.read()
+        self.assertEqual(0, result["added"])
+        self.assertEqual(before, after)
+        self.assertEqual(list(range(300, 500)), self.issues())
+        self.assertTrue(result["conflicts"])
+
+    def test_remote_new_draw_must_be_after_latest_local_date(self):
+        e.save_history([row(2027001, "2027-01-01"),
+                        row(2027002, "2027-01-05")])
+        result = self.sync([row(2027003, "2027-01-03")])
+        self.assertEqual([2027001, 2027002], self.issues())
+        self.assertEqual(0, result["added"])
+        self.assertTrue(any("不晚于本地最近有效日期" in item["reason"]
+                            for item in result["conflicts"]))
 
     def test_gap_detection_handles_malformed_issue_without_raising(self):
         result = e.detect_issue_gaps(row(2027001, "2027-01-01"), [{"date": "2027-01-02"}])

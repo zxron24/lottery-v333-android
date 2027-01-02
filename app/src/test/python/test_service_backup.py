@@ -164,6 +164,18 @@ class BackupRestoreTests(unittest.TestCase):
         finally:
             output_dir.cleanup()
 
+    def test_backup_round_trip_preserves_blank_date_historical_rows(self):
+        blank = self._row(2026001)
+        blank["date"] = ""
+        engine.save_history([blank, self._row(2026002)])
+        encoded = service.export_backup_base64()
+        engine.save_history([self._row(2026003)])
+        restored = service.restore_backup_base64(encoded)
+        self.assertTrue(restored["ok"], restored)
+        saved = engine.load_history()
+        self.assertEqual([2026001, 2026002], [row["issue"] for row in saved])
+        self.assertEqual("", saved[0]["date"])
+
     def test_full_backup_round_trip_restores_history_predictions_and_auxiliary_files(self):
         engine.save_history([self._row()])
         engine.save_predictions([{

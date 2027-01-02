@@ -1788,106 +1788,135 @@ def detect_issue_gaps(previous_row, new_rows):
 
 
 def merge_remote_history(local_rows, remote_rows):
-    """安全增量合并：本地优先，冲突隔离，其余可核验的新期继续导入。
+    """Append verified remote draws without ever deleting or rewriting local history.
 
-    对同一开奖日期号码不一致的远程记录，只记录到冲突清单，不覆盖本地，
-    也不阻断其他无冲突记录。旧库短期号仍只追加同一年度的后续记录。
+    Existing local rows, including records with missing/legacy dates, are immutable
+    during synchronization. Only remote rows are eligible for validation/rejection.
     """
     global AUTO_CONFLICTS
     AUTO_CONFLICTS = []
-    local = {}
-    for row in local_rows:
-        issue = int(row["issue"])
-        problem = issue_problem(row)
-        if not problem and issue >= 1000000 and parse_date(row.get("date")) is None:
-            problem = "完整期号缺少有效开奖日期"
-        if problem:
-            AUTO_CONFLICTS.append({
-                "local_issue": issue, "reason": problem + "，本地异常记录已隔离",
-                "record": dict(row), "source": "local"
-            })
-            continue
-        local[issue] = dict(row)
-    remote = {int(r["issue"]): dict(r) for r in remote_rows}
+    local = {int(row["issue"]): dict(row) for row in local_rows}
+    remote = {int(row["issue"]): dict(row) for row in remote_rows}
+
+    # Validate remote candidates only. Never filter, quarantine, or remove local rows.
     for issue in list(remote):
-        problem = issue_problem(remote[issue])
-        if not problem and issue >= 1000000 and parse_date(remote[issue].get("date")) is None:
-            problem = "完整期号缺少有效开奖日期"
+        row = remote[issue]
+        problem = issue_problem(row)
+        if not problem and parse_date(row.get("date")) is None:
+            problem = "远程记录缺少有效开奖日期"
         if problem:
             AUTO_CONFLICTS.append({
-                "remote_issue": issue, "reason": problem + "，已隔离",
-                "record": dict(remote[issue]), "source": "remote"
+                "remote_issue": issue, "reason": problem + "，远程记录未导入",
+                "record": dict(row), "source": "remote"
             })
             del remote[issue]
-    local_values = list(local.values())
-    if not local_values:
-        result = sorted(remote.values(), key=lambda x: x["issue"])
-        if check_dates(result):
-            raise ValueError("远程历史日期重复或倒序，拒绝保存")
-        return result, len(result)
 
-    latest_local = max(local_values, key=lambda x: int(x["issue"]))
-    latest_date = parse_date(latest_local.get("date"))
-    if latest_date is None:
-        raise ValueError("本地最新记录日期无效，拒绝同步")
-    short_issue_mode = all(int(r["issue"]) < 1000 for r in local_values)
+    local_values = list(local.values())
+    latest_issue = max(local) if local else None
+    dated_local = [(parse_date(row.get("date")), row) for row in local_values]
+    dated_local = [(date, row) for date, row in dated_local if date is not None]
+    latest_date = max((date for date, _ in dated_local), default=None)
+    short_issue_mode = bool(local_values) and all(int(row["issue"]) < 1000 for row in local_values)
     local_by_date = {}
-    for row in local_values:
-        d = parse_date(row.get("date"))
-        if d:
-            local_by_date[d.date()] = row
+    for date, row in dated_local:
+        local_by_date.setdefault(date.date(), row)
 
     merged = dict(local)
     added = 0
     for remote_issue in sorted(remote):
         row = remote[remote_issue]
-        d = parse_date(row.get("date"))
-        if d is None:
-            AUTO_CONFLICTS.append({"remote_issue": remote_issue, "reason": "远程日期无效"})
+        date = parse_date(row.get("date"))
+        if date is None:
+            AUTO_CONFLICTS.append({
+                "remote_issue": remote_issue, "reason": "远程日期无效，未导入",
+                "record": dict(row), "source": "remote"
+            })
             continue
 
-        same_day = local_by_date.get(d.date())
-        if same_day is not None:
-            if (list(same_day["main"]) != list(row["main"])
-                    or int(same_day["special"]) != int(row["special"])):
+        existing = local.get(remote_issue)
+        if existing is not None:
+            existing_date = parse_date(existing.get("date"))
+            same_numbers = (list(existing["main"]) == list(row["main"])
+                            and int(existing["special"]) == int(row["special"]))
+            if not same_numbers or (existing_date is not None
+                                    and existing_date.date() != date.date()):
                 AUTO_CONFLICTS.append({
-                    "date": d.date().isoformat(), "local_issue": int(same_day["issue"]),
+                    "local_issue": remote_issue, "remote_issue": remote_issue,
+                    "reason": "同一期号本地与远程内容不一致；保留本地",
+                    "record": dict(row), "source": "remote"
+                })
+            # A matching issue with an empty local date is a duplicate, not a
+            # reason to fill or rewrite the user's historical row.
+            continue
+
+        same_day = local_by_date.get(date.date())
+        if same_day is not None:
+            same_numbers = (list(same_day["main"]) == list(row["main"])
+                            and int(same_day["special"]) == int(row["special"]))
+            if not same_numbers or int(same_day["issue"]) != remote_issue:
+                AUTO_CONFLICTS.append({
+                    "date": date.date().isoformat(),
+                    "local_issue": int(same_day["issue"]),
                     "remote_issue": remote_issue,
-                    "local_main": list(same_day["main"]), "local_special": int(same_day["special"]),
-                    "remote_main": list(row["main"]), "remote_special": int(row["special"]),
-                    "decision": "保留本地；隔离远程冲突记录"
+                    "reason": "同一开奖日期与本地记录不一致；保留本地",
+                    "record": dict(row), "source": "remote"
                 })
             continue
 
-        # 已有历史日期不回填；只处理本地最新日期之后的新开奖。
-        if d.date() <= latest_date.date():
-            continue
         issue = remote_issue
         if short_issue_mode:
-            if d.year != latest_date.year or remote_issue // 1000 != d.year:
-                AUTO_CONFLICTS.append({"date": d.date().isoformat(), "remote_issue": remote_issue,
-                                       "reason": "远程年度与本地短期号口径不一致，未导入"})
+            if latest_date is None:
+                AUTO_CONFLICTS.append({
+                    "remote_issue": remote_issue,
+                    "reason": "本地短期号历史没有可用日期，无法安全确定年份；未导入",
+                    "record": dict(row), "source": "remote"
+                })
+                continue
+            if remote_issue < 1000000 or remote_issue // 1000 != date.year:
+                AUTO_CONFLICTS.append({
+                    "remote_issue": remote_issue,
+                    "reason": "远程完整期号与开奖日期年份不一致；未导入",
+                    "record": dict(row), "source": "remote"
+                })
+                continue
+            if date.year != latest_date.year:
+                AUTO_CONFLICTS.append({
+                    "remote_issue": remote_issue,
+                    "reason": "旧版短期号历史跨年，需先完成显式转换；未导入",
+                    "record": dict(row), "source": "remote"
+                })
                 continue
             issue = remote_issue % 1000
-        if issue in merged:
-            a = merged[issue]
-            da = parse_date(a.get("date"))
-            if (list(a["main"]) != list(row["main"]) or int(a["special"]) != int(row["special"])
-                    or da is None or da.date() != d.date()):
-                AUTO_CONFLICTS.append({"date": d.date().isoformat(), "local_issue": issue,
-                                       "remote_issue": remote_issue,
-                                       "decision": "期号冲突，保留本地并隔离远程记录"})
+
+        if latest_issue is not None and issue <= latest_issue:
+            AUTO_CONFLICTS.append({
+                "remote_issue": remote_issue, "reason": "远程记录不是本地最新期之后的新记录；未导入",
+                "record": dict(row), "source": "remote"
+            })
             continue
+        if latest_date is not None and date.date() <= latest_date.date():
+            AUTO_CONFLICTS.append({
+                "remote_issue": remote_issue,
+                "reason": "远程新记录日期不晚于本地最近有效日期；未导入",
+                "record": dict(row), "source": "remote"
+            })
+            continue
+        if issue in merged:
+            AUTO_CONFLICTS.append({
+                "local_issue": issue, "remote_issue": remote_issue,
+                "reason": "期号冲突；保留本地",
+                "record": dict(row), "source": "remote"
+            })
+            continue
+
         new_row = dict(row)
         new_row["issue"] = issue
         merged[issue] = new_row
         added += 1
+        latest_issue = issue
+        latest_date = date
 
-    result = sorted(merged.values(), key=lambda x: x["issue"])
-    if check_dates(result):
-        raise ValueError("合并后历史日期重复或倒序，拒绝保存")
-    return result, added
-
+    return sorted(merged.values(), key=lambda item: int(item["issue"])), added
 
 def auto_update_history(rows=None, fetcher=None):
     """联网读取并安全合并。盲测台账独立存储；同步只追加真实开奖，不改写台账。"""
@@ -1903,7 +1932,7 @@ def auto_update_history(rows=None, fetcher=None):
     history_audit = audit_remote_history(rows, remote_rows)
     merged, added = merge_remote_history(rows, remote_rows)
     issue_gaps = detect_issue_gaps(merged[0], merged[1:]) if merged else []
-    if added or merged != rows:
+    if added:
         save_history(merged)
     # 保存只读历史对照报告；不覆盖本地号码，也不触碰盲测台账。
     previous_items = []
@@ -1923,7 +1952,6 @@ def auto_update_history(rows=None, fetcher=None):
         if key not in seen_conflicts:
             seen_conflicts.add(key)
             combined_items.append(item)
-    combined_items = combined_items[-2000:]
     conflict_report = {
         "updated_at": datetime.now(CN).isoformat(),
         "count": len(combined_items),
