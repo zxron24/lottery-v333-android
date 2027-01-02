@@ -189,11 +189,18 @@ def export_pydroid_backup(source_dir, output_path):
     if "lottery_history_v33.json" not in selected:
         raise ValueError("未找到历史开奖文件（lottery_history_v33.json / v32.json / lottery_history.json）")
 
-    # Validate critical structured files before creating an archive. Never export
-    # a migration package that would overwrite valid app data with malformed JSON.
-    for target, source_path in selected.items():
+    # Preserve malformed non-critical files as evidence instead of aborting the
+    # whole migration. History remains mandatory and must be valid.
+    flagged = []
+    for target, source_path in list(selected.items()):
         if target.endswith(".json"):
-            _validate_json_source(source_path, target)
+            try:
+                _validate_json_source(source_path, target)
+            except ValueError as exc:
+                if target == "lottery_history_v33.json":
+                    raise
+                flagged.append({"path": os.path.basename(source_path),
+                                "reason": "invalid_preserved: %s" % exc})
 
     entries = dict(selected)
     # Preserve alternate versioned files under their original basename so an
@@ -202,7 +209,13 @@ def export_pydroid_backup(source_dir, output_path):
         candidate = os.path.join(source_dir, item["path"])
         if _safe_regular_file(candidate):
             entries.setdefault("legacy_sources/" + item["path"], candidate)
-    skipped_items = list(unselected_aliases)
+    skipped_items = list(unselected_aliases) + flagged
+    # Report links and non-regular files that use known alias names.
+    for aliases in FILE_ALIASES.values():
+        for alias in aliases:
+            full = os.path.join(source_dir, alias)
+            if os.path.lexists(full) and not _safe_regular_file(full):
+                skipped_items.append({"path": alias, "reason": "link_or_non_regular_not_archived"})
     for directory in BACKUP_DIR_ALIASES:
         base = os.path.join(source_dir, directory)
         if os.path.islink(base):
@@ -247,7 +260,7 @@ def export_pydroid_backup(source_dir, output_path):
     known_names.update(BACKUP_DIR_ALIASES)
     archived_paths = {os.path.realpath(path) for path in entries.values()}
     data_extensions = {
-        ".json", ".jsonl", ".csv", ".db", ".sqlite", ".sqlite3",
+        ".bak", ".json", ".jsonl", ".csv", ".db", ".sqlite", ".sqlite3",
         ".zip", ".pkl", ".pickle", ".joblib", ".dat", ".txt",
     }
     for name in sorted(os.listdir(source_dir)):
@@ -258,12 +271,21 @@ def export_pydroid_backup(source_dir, output_path):
             skipped_items.append({"path": name, "reason": "symbolic_link_not_followed"})
             continue
         if os.path.isfile(full):
-            if os.path.splitext(name)[1].lower() in data_extensions:
+            if os.path.splitext(name)[1].lower() in data_extensions or "备份" in name or "修正前" in name:
                 if os.path.realpath(full) not in archived_paths:
                     entries.setdefault("legacy_unclassified/" + name, full)
                     archived_paths.add(os.path.realpath(full))
             else:
                 skipped_items.append({"path": name, "reason": "unsupported_file_type"})
+        elif os.path.isdir(full) and any(k in name.lower() for k in ("盲测", "研究", "报告", "backup", "备份")):
+            for root, dirs, names in os.walk(full, followlinks=False):
+                for child in dirs + names:
+                    item = os.path.join(root, child)
+                    rel = os.path.relpath(item, source_dir).replace(os.sep, "/")
+                    if os.path.islink(item) or (child in names and not _safe_regular_file(item)):
+                        skipped_items.append({"path": rel, "reason": "link_or_non_regular_not_archived"})
+                    elif child in names:
+                        entries.setdefault("legacy_unclassified/" + rel, item)
         elif os.path.isdir(full):
             skipped_items.append({"path": name, "reason": "directory_not_in_backup_alias_list"})
 
