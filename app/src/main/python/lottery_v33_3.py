@@ -1690,9 +1690,12 @@ def issue_problem(row):
     except (KeyError, TypeError, ValueError, OverflowError):
         return "期号格式无效"
     if issue < 1000000:
-        if 1 <= issue <= 366:
+        # Legacy files may contain three-digit issue counters beyond 366.
+        # Keep the historical 1..999 namespace; reject only the ambiguous
+        # 1000..999999 range between short IDs and YYYYNNN full IDs.
+        if 1 <= issue <= 999:
             return None
-        return "旧版短期号必须在1—366范围内"
+        return "旧版短期号必须在1—999范围内"
     year, seq = divmod(issue, 1000)
     if not 1 <= year <= 9999:
         return "期号年份无效"

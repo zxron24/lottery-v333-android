@@ -78,8 +78,10 @@ class IssueGapTests(unittest.TestCase):
 
     def test_short_issue_range_is_enforced(self):
         self.assertIsNone(e.issue_problem(row(366, "2024-12-31")))
+        self.assertIsNone(e.issue_problem(row(499, "")))
+        self.assertIsNone(e.issue_problem(row(999, "")))
+        self.assertIsNotNone(e.issue_problem(row(1000, "")))
         self.assertIsNotNone(e.issue_problem(row(202701, "2027-01-01")))
-        self.assertIsNotNone(e.issue_problem(row(367, "2026-01-01")))
 
     def test_data_validation_reports_nonstandard_short_issue(self):
         e.save_history([row(202701, "2027-01-01")])
