@@ -232,6 +232,30 @@ class BackupRestoreTests(unittest.TestCase):
             self.assertIn(("linked-data.json", "symbolic_link_not_followed"), skipped)
             self.assertIn(("lottery_backup/linked-backup.json", "symbolic_link_not_followed"), skipped)
 
+    def test_legacy_archive_accepts_integral_json_floats_and_rejects_fractional_values(self):
+        with tempfile.TemporaryDirectory() as source_dir, tempfile.TemporaryDirectory() as archive_dir:
+            history = [self._row(2025001)]
+            history[0]["main"] = [float(n) for n in history[0]["main"]]
+            history[0]["special"] = 7.0
+            history_path = os.path.join(source_dir, "lottery_history_v32.json")
+            with open(history_path, "w", encoding="utf-8") as stream:
+                json.dump(history, stream)
+            output = os.path.join(archive_dir, "legacy-integral.zip")
+            result = legacy_migration.export_pydroid_backup(source_dir, output)
+            self.assertTrue(result["ok"])
+            with zipfile.ZipFile(output, "r") as archive:
+                restored_history = json.loads(archive.read("lottery_history_v33.json"))
+            self.assertEqual(restored_history[0]["main"], [1, 2, 3, 4, 5, 6])
+            self.assertEqual(restored_history[0]["special"], 7)
+
+            history[0]["special"] = 7.5
+            with open(history_path, "w", encoding="utf-8") as stream:
+                json.dump(history, stream)
+            bad_output = os.path.join(archive_dir, "legacy-fractional.zip")
+            with self.assertRaisesRegex(ValueError, "特码包含小数"):
+                legacy_migration.export_pydroid_backup(source_dir, bad_output)
+            self.assertFalse(os.path.exists(bad_output))
+
     def test_legacy_export_rejects_archives_that_restore_would_reject(self):
         with tempfile.TemporaryDirectory() as source_dir, tempfile.TemporaryDirectory() as archive_dir:
             with open(os.path.join(source_dir, "lottery_history_v32.json"), "w", encoding="utf-8") as stream:
