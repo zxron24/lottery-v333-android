@@ -110,6 +110,8 @@ class PredictionServiceTests(unittest.TestCase):
             "source_hash": "test-hash", "conflicts": [],
             "history_audit": {"overlap_dates": 1, "number_conflict_count": 0,
                               "local_only_date_count": 0, "remote_only_date_count": 0},
+            "issue_gaps": [{"after_issue": 2026363, "expected_issue": 2026364,
+                            "actual_issue": 2026366, "missing_count": 2}],
         }
         with patch.object(engine, "auto_update_history", return_value=sync_result), \
              patch.object(service, "audit_predictions", return_value={"checked": 0}), \
@@ -118,6 +120,7 @@ class PredictionServiceTests(unittest.TestCase):
             result = service.sync_remote_data()
         self.assertTrue(result["ok"])
         self.assertEqual(result["prediction"]["issue"], 2026364)
+        self.assertEqual(result["issue_gaps"][0]["expected_issue"], 2026364)
 
     def test_audit_recalculates_all_cached_fields_and_is_idempotent(self):
         draw = self._draw(2026364, "2026-12-30", 7)
