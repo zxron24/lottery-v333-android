@@ -114,6 +114,22 @@ def _validate_json_source(path, target_name):
             raise ValueError("旧数据文件JSON顶层结构不受支持：" + os.path.basename(path))
     return value
 
+def _validate_archive_limits(path):
+    with zipfile.ZipFile(path, "r") as archive:
+        infos = archive.infolist()
+        if len(infos) > 5000:  # restore permits at most 5000 entries including manifest
+            raise ValueError("旧版迁移包文件数量超过恢复上限（4999个数据文件）")
+        for info in infos:
+            if info.filename == "manifest.json":
+                continue
+            if info.file_size > MAX_BYTES:
+                raise ValueError("旧版迁移文件超过100MB恢复限制：" + info.filename)
+            if info.file_size and (
+                    info.compress_size == 0
+                    or info.file_size > max(1, info.compress_size) * 200):
+                raise ValueError("旧版迁移文件压缩比超过恢复安全限制：" + info.filename)
+
+
 def export_pydroid_backup(source_dir, output_path):
     """Export recognized engine files; source remains untouched."""
     source_dir = os.path.realpath(os.path.abspath(source_dir))
@@ -180,13 +196,36 @@ def export_pydroid_backup(source_dir, output_path):
             entries.setdefault("legacy_sources/" + item["path"], candidate)
     for directory in BACKUP_DIR_ALIASES:
         base = os.path.join(source_dir, directory)
-        if not os.path.isdir(base) or os.path.islink(base):
+        if os.path.islink(base):
+            skipped_items.append({"path": directory, "reason": "symbolic_link_not_followed"})
+            continue
+        if not os.path.isdir(base):
             continue
         for root, dirs, names in os.walk(base, followlinks=False):
-            dirs[:] = [d for d in dirs if not os.path.islink(os.path.join(root, d))]
+            kept_dirs = []
+            for dirname in sorted(dirs):
+                child_dir = os.path.join(root, dirname)
+                if os.path.islink(child_dir):
+                    skipped_items.append({
+                        "path": os.path.relpath(child_dir, source_dir).replace(os.sep, "/"),
+                        "reason": "symbolic_link_not_followed",
+                    })
+                else:
+                    kept_dirs.append(dirname)
+            dirs[:] = kept_dirs
             for filename in sorted(names):
                 full = os.path.join(root, filename)
+                if os.path.islink(full):
+                    skipped_items.append({
+                        "path": os.path.relpath(full, source_dir).replace(os.sep, "/"),
+                        "reason": "symbolic_link_not_followed",
+                    })
+                    continue
                 if not _safe_regular_file(full):
+                    skipped_items.append({
+                        "path": os.path.relpath(full, source_dir).replace(os.sep, "/"),
+                        "reason": "non_regular_file_not_followed",
+                    })
                     continue
                 rel = os.path.relpath(full, source_dir).replace(os.sep, "/")
                 if rel.startswith("../") or rel.startswith("/") or "\\" in rel:
@@ -287,6 +326,7 @@ def export_pydroid_backup(source_dir, output_path):
             archive.writestr("manifest.json", json.dumps(
                 manifest, ensure_ascii=False, sort_keys=True
             ).encode("utf-8"))
+        _validate_archive_limits(temporary_path)
         if os.path.getsize(temporary_path) > MAX_BYTES:
             raise ValueError("压缩备份文件超过100MB限制")
         # Never replace a pre-existing backup, including a symlink at the target.
