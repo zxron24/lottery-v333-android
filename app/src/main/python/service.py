@@ -929,19 +929,22 @@ def sync_remote_data():
         prediction = {"ok": False, "generated": False,
                       "message": "预测核对未完成，本次停止自动生成新预测以避免审计状态不明"}
     history_audit = result.get("history_audit", {})
+    issue_gaps = result.get("issue_gaps", [])
+    gap_message = ("；检测到%s处期号缺口，请核对数据源完整性" % len(issue_gaps)
+                   if issue_gaps else "；期号连续性检查通过")
     return {"ok": True, "added": result["added"], "total": result["total"],
             "latest_issue": result["latest_issue"],
             "remote_records": result.get("remote_records", 0),
             "source": engine.AUTO_SOURCE_NAME, "source_url": result.get("source_url"),
             "source_sha256": result.get("source_hash"),
             "conflicts": len(result.get("conflicts", [])),
-            "history_audit": history_audit,
+            "history_audit": history_audit, "issue_gaps": issue_gaps,
             "audit": audit, "prediction": prediction,
-            "message": "联网读取成功；新增%s期；历史重叠核对%s条，号码冲突%s条；本地单边日期%s条、远程单边日期%s条（需结合数据源覆盖范围判断）" %
+            "message": "联网读取成功；新增%s期；历史重叠核对%s条，号码冲突%s条；本地单边日期%s条、远程单边日期%s条（需结合数据源覆盖范围判断）%s" %
                        (result["added"], history_audit.get("overlap_dates", 0),
                         history_audit.get("number_conflict_count", 0),
                         history_audit.get("local_only_date_count", 0),
-                        history_audit.get("remote_only_date_count", 0))}
+                        history_audit.get("remote_only_date_count", 0), gap_message)}
 
 @_synchronized
 def get_model_status():
