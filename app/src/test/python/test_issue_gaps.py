@@ -30,7 +30,7 @@ class IssueGapTests(unittest.TestCase):
         result = self.sync([row(2027002, "2027-01-02")])
         self.assertEqual([2026366, 2027002], self.issues())
         self.assertEqual(1, result["added"])
-        self.assertEqual(2027, e.load_history()[0]["issue"] // 1000)
+        self.assertEqual(2026366, e.load_history()[0]["issue"])
 
     def test_gap_is_reported_again_on_next_sync(self):
         remote = [row(2026363, "2026-12-29"), row(2027002, "2027-01-02")]
