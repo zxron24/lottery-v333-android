@@ -1563,19 +1563,24 @@ def fetch_remote_draws(url=None, timeout=AUTO_TIMEOUT):
             for idx, item in enumerate(payload, 1):
                 if not isinstance(item, dict):
                     raise RuntimeError("远程第%s条不是对象" % idx)
-                issue = to_int_issue(item.get("issue"))
+                issue_raw = item.get("issue")
                 d = parse_date(item.get("date", item.get("draw_time")))
                 nums = item.get("numbers", item.get("main"))
                 special = item.get("special")
                 if not isinstance(nums, list) or len(nums) != 6:
-                    raise RuntimeError("远程第%s期平码字段异常" % issue)
-                row = {
-                    "issue": issue,
+                    raise RuntimeError("远程第%s条平码字段异常" % idx)
+                # Normalize the raw fields before validation. Never call int() on
+                # remote values first: doing so would silently truncate 7.5 to 7.
+                row = normalize_record({
+                    "issue": issue_raw,
                     "date": d.strftime("%Y-%m-%d %H:%M:%S") if d else "",
-                    "main": [int(x) for x in nums],
-                    "special": int(special)
-                }
+                    "main": nums,
+                    "special": special,
+                })
+                if row is None:
+                    raise RuntimeError("远程第%s条期号或号码无法按整数解析" % idx)
                 validate_record(row)
+                issue = row["issue"]
                 if d is None:
                     raise RuntimeError("远程第%s期日期缺失或格式错误" % issue)
                 if issue in seen:
