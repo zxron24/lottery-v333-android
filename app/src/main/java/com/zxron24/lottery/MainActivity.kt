@@ -112,6 +112,18 @@ class MainActivity : Activity() {
                                     .append("；远程单边日期：").append(historyAudit.optInt("remote_only_date_count")).append("\n")
                             }
                             append("隔离冲突记录：").append(data.optInt("conflicts")).append(" 条\n")
+                            val issueGaps = data.optJSONArray("issue_gaps")
+                            if (issueGaps != null && issueGaps.length() > 0) {
+                                append("期号连续性警告：发现").append(issueGaps.length())
+                                    .append("处缺口；未补造缺失开奖，请核对数据源。\n")
+                                for (i in 0 until issueGaps.length()) {
+                                    val gap = issueGaps.optJSONObject(i) ?: continue
+                                    append("缺口：应有 ").append(gap.optLong("expected_issue"))
+                                        .append("，实际出现 ").append(gap.optLong("actual_issue")).append("\n")
+                                }
+                            } else {
+                                append("期号连续性：未发现缺口\n")
+                            }
                             val audit = data.optJSONObject("audit")
                             if (audit != null) {
                                 append("\n预测开奖核对：\n")
