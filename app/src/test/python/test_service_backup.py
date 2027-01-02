@@ -794,5 +794,33 @@ class BackupRestoreTests(unittest.TestCase):
         self.assertIn("清单压缩比异常", result["message"])
 
 
+    def test_export_excludes_restore_quarantine(self):
+        engine.save_history([self._row()])
+        quarantine = os.path.join(self.temp.name, "restore_quarantine", "orphan", "new")
+        os.makedirs(quarantine)
+        with open(os.path.join(quarantine, "lottery_history_v33.json"), "w", encoding="utf-8") as stream:
+            stream.write('{"records": [')
+        with tempfile.TemporaryDirectory() as output_dir:
+            backup_path = os.path.join(output_dir, "clean-backup.zip")
+            result = service.export_backup_file(backup_path)
+            self.assertTrue(result["ok"], result)
+            with zipfile.ZipFile(backup_path, "r") as archive:
+                self.assertFalse(any(name.startswith("restore_quarantine/") for name in archive.namelist()))
+
+    def test_restore_rejects_backup_with_head_without_blind_ledger(self):
+        engine.save_history([self._row()])
+        head_path = os.path.join(self.temp.name, "blind_ledger.jsonl.head")
+        with open(head_path, "w", encoding="utf-8") as stream:
+            stream.write("a" * 64)
+        with tempfile.TemporaryDirectory() as output_dir:
+            backup_path = os.path.join(output_dir, "head-only.zip")
+            exported = service.export_backup_file(backup_path)
+            self.assertTrue(exported["ok"], exported)
+            os.remove(head_path)
+            restored = service.restore_backup_file(backup_path)
+            self.assertFalse(restored["ok"])
+            self.assertIn("必须同时存在", restored["message"])
+
+
 if __name__ == "__main__":
     unittest.main(verbosity=2)
