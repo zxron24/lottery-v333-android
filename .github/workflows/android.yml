@@ -92,7 +92,7 @@ jobs:
             echo "configured=true" >> "$GITHUB_OUTPUT"
           else
             if [ "$GITHUB_REF" = "refs/heads/v333-unified" ] || [ "$GITHUB_REF" = "refs/heads/main" ]; then
-              echo "The unified acceptance branch requires all four fixed release-signing secrets." >&2
+              echo "This protected branch requires all four fixed release-signing secrets." >&2
               exit 1
             fi
             echo "configured=false" >> "$GITHUB_OUTPUT"
