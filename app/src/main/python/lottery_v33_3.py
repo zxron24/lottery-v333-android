@@ -62,8 +62,26 @@ def backup_file(path):
     if not os.path.exists(path):
         return
     os.makedirs(BACKUP_DIR, exist_ok=True)
+    basename = os.path.basename(path)
     stamp = datetime.now().strftime("%Y%m%d_%H%M%S_%f")
-    shutil.copy2(path, os.path.join(BACKUP_DIR, os.path.basename(path) + "." + stamp + ".bak"))
+    backup_path = os.path.join(BACKUP_DIR, basename + "." + stamp + ".bak")
+    shutil.copy2(path, backup_path)
+    # Bound backup growth while retaining a useful rollback window per source file.
+    # Prune only after the new backup copy has been created successfully.
+    prefix = basename + "."
+    candidates = []
+    for name in os.listdir(BACKUP_DIR):
+        if name.startswith(prefix) and name.endswith(".bak"):
+            candidate = os.path.join(BACKUP_DIR, name)
+            if os.path.isfile(candidate) and not os.path.islink(candidate):
+                candidates.append(candidate)
+    candidates.sort(key=lambda item: (os.path.getmtime(item), os.path.basename(item)))
+    for stale in candidates[:-20]:
+        try:
+            os.remove(stale)
+        except OSError:
+            # A cleanup failure must not invalidate the new backup or block save.
+            pass
 
 
 def safe_load(path, default):
