@@ -194,6 +194,7 @@ def export_pydroid_backup(source_dir, output_path):
         candidate = os.path.join(source_dir, item["path"])
         if _safe_regular_file(candidate):
             entries.setdefault("legacy_sources/" + item["path"], candidate)
+    skipped_items = list(unselected_aliases)
     for directory in BACKUP_DIR_ALIASES:
         base = os.path.join(source_dir, directory)
         if os.path.islink(base):
@@ -237,7 +238,6 @@ def export_pydroid_backup(source_dir, output_path):
     known_names = {alias for aliases in FILE_ALIASES.values() for alias in aliases}
     known_names.update(BACKUP_DIR_ALIASES)
     archived_paths = {os.path.realpath(path) for path in entries.values()}
-    skipped_items = list(unselected_aliases)
     data_extensions = {
         ".json", ".jsonl", ".csv", ".db", ".sqlite", ".sqlite3",
         ".zip", ".pkl", ".pickle", ".joblib", ".dat", ".txt",
