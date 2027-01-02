@@ -403,7 +403,8 @@ def _check_import_dates(rows):
         if not value:
             continue
         parsed = engine.parse_date(value)
-        if parsed is None:            raise ValueError("第%s期开奖日期格式错误" % row["issue"])
+        if parsed is None:
+            raise ValueError("第%s期开奖日期格式错误" % row["issue"])
         if last_date is not None and parsed.date() <= last_date:
             raise ValueError("合并后已填写的开奖日期重复或倒序；整批未写入")
         last_date = parsed.date()
@@ -803,6 +804,7 @@ def _restore_backup_source(source):
             staging = None
             return {"ok": True, "legacy": True, "restored_files": len(entries),
                     "message": "旧版数据已独立归档；未覆盖现用历史、预测记录或正式权重。"}
+
         _validate_staged_payloads(stage_files, entries)
 
         live_ledger_path = os.path.join(_DATA_DIR, "blind_ledger.jsonl")
@@ -1201,6 +1203,7 @@ def generate_next_prediction():
     if not isinstance(rec, dict) or engine.pred_issue(rec) != target_issue:
         return {"ok": False, "generated": False,
                 "message": "预测引擎返回记录格式或目标期号异常，未确认生成成功"}
+
     numbers = rec.get("numbers", rec.get("12码", []))
     zodiacs = rec.get("zodiacs", rec.get("6特肖", []))
     valid_numbers = (

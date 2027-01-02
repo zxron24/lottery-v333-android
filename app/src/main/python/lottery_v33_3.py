@@ -397,7 +397,8 @@ def markov_scores(rows):
                        for i in range(len(specials) - 1)
                        if number_state(specials[i], kind) == prev_state]
         c = Counter(next_states)
-        states = sorted({number_state(n, kind) for n in range(1, 50)})        denom = len(next_states) + 8.0
+        states = sorted({number_state(n, kind) for n in range(1, 50)})
+        denom = len(next_states) + 8.0
         state_prob = {s: (c[s] + 8.0 / len(states)) / denom for s in states}
         raw = {n: base[n] * state_prob[number_state(n, kind)] for n in range(1, 50)}
         attr_parts.append(normalize_scores(raw))
@@ -796,7 +797,8 @@ def parse_import_line(line):
     else:
         raise ValueError("每行必须是8列或9列")
     r = {"issue": issue, "date": d.strftime("%Y-%m-%d %H:%M:%S") if d else "",
-         "main": nums[:6], "special": nums[6]}    validate_record(r)
+         "main": nums[:6], "special": nums[6]}
+    validate_record(r)
     return r
 
 
@@ -1195,7 +1197,8 @@ def _atomic_write(path, data):
         # 尽可能同步目录项；部分 Android 文件系统不支持目录 fsync。
         try:
             fd = os.open(os.path.dirname(os.path.abspath(path)) or ".", os.O_RDONLY)
-            try: os.fsync(fd)            finally: os.close(fd)
+            try: os.fsync(fd)
+            finally: os.close(fd)
         except OSError:
             pass
     finally:
@@ -1585,14 +1588,14 @@ def fetch_remote_draws(url=None, timeout=AUTO_TIMEOUT):
                 seen.add(issue)
                 parsed.append(row)
             parsed.sort(key=lambda x: x["issue"])
-            # Do not reject an entire source because one row has an impossible
-            # issue/date pair or breaks chronological order. The merge layer
-            # first quarantines invalid rows, then checks the remaining history.
+            # Invalid issue/date pairs are quarantined by merge_remote_history.
+            # Check date order only after those rows have been removed.
             for i in range(1, len(parsed)):
                 if parsed[i]["issue"] <= parsed[i-1]["issue"]:
                     raise RuntimeError("远程期号顺序异常")
             AUTO_LAST_SOURCE_URL = source_url
-            return parsed, hashlib.sha256(raw).hexdigest()        except Exception as exc:
+            return parsed, hashlib.sha256(raw).hexdigest()
+        except Exception as exc:
             errors.append("%s：%s" % (source_url, exc))
     raise RuntimeError("所有开奖数据源均读取失败：" + "；".join(errors))
 
@@ -2018,7 +2021,8 @@ class Tests(unittest.TestCase):
     def test_stats(self):
         self.assertEqual(critical_hits(), 121)
         self.assertGreaterEqual(binom_p_value(121, 429, BLIND_P1), .8)
-        self.assertEqual(binom_p_value(0, 5, .5), 1)        self.assertAlmostEqual(binom_p_value(5, 5, .5), 1/32)
+        self.assertEqual(binom_p_value(0, 5, .5), 1)
+        self.assertAlmostEqual(binom_p_value(5, 5, .5), 1/32)
         for bad in ((-1, 5, .5), (6, 5, .5), (0, 0, .5), (1, 5, 2)):
             self.assertRaises(ValueError, binom_p_value, *bad)
     def test_lunar_new_year(self):
