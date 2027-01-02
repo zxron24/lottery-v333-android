@@ -117,11 +117,15 @@ def _validate_staged_payloads(stage_files, entries):
                     list(raw.values()) if isinstance(raw, dict) else raw)
                 if not isinstance(rows, list):
                     raise ValueError("历史必须是记录列表")
+                seen_issues = set()
                 for index, item in enumerate(rows, 1):
                     record = engine.normalize_record(item)
                     if record is None:
                         raise ValueError("第%s条记录无法解析" % index)
                     engine.validate_record(record)
+                    if record["issue"] in seen_issues:
+                        raise ValueError("历史存在重复期号：%s" % record["issue"])
+                    seen_issues.add(record["issue"])
             except Exception as exc:
                 raise ValueError("备份历史内容无效：" + name + "；" + str(exc)) from exc
         elif base in ("weights_official.json", "model_weights_v32.json"):
@@ -133,15 +137,32 @@ def _validate_staged_payloads(stage_files, entries):
                 weights = raw.get("weights", raw)
                 if not isinstance(weights, dict):
                     raise ValueError("缺少weights对象")
+                effective = []
                 for key in engine.DEFAULT_WEIGHTS:
-                    if key in weights:
-                        value = weights[key]
-                        if isinstance(value, bool) or not isinstance(value, (int, float)):
-                            raise ValueError("权重%s不是数值" % key)
-                        if not math.isfinite(float(value)) or float(value) < 0:
-                            raise ValueError("权重%s无效" % key)
+                    value = weights.get(key, engine.DEFAULT_WEIGHTS[key])
+                    if isinstance(value, bool) or not isinstance(value, (int, float)):
+                        raise ValueError("权重%s不是数值" % key)
+                    if not math.isfinite(float(value)) or float(value) < 0:
+                        raise ValueError("权重%s无效" % key)
+                    effective.append(float(value))
+                if not any(effective):
+                    raise ValueError("权重总和必须大于0")
             except Exception as exc:
                 raise ValueError("备份权重内容无效：" + name + "；" + str(exc)) from exc
+        elif base in ("prediction_records_v33.json", "prediction_records_v32.json"):
+            try:
+                with open(full, "r", encoding="utf-8-sig") as stream:
+                    predictions = json.load(stream)
+                if isinstance(predictions, dict) and isinstance(predictions.get("records"), list):
+                    predictions = predictions["records"]
+                elif isinstance(predictions, dict):
+                    predictions = list(predictions.values())
+                if not isinstance(predictions, list):
+                    raise ValueError("预测记录必须是列表或记录对象")
+                if any(not isinstance(item, dict) for item in predictions):
+                    raise ValueError("预测记录包含非对象项目")
+            except Exception as exc:
+                raise ValueError("备份预测记录内容无效：" + name + "；" + str(exc)) from exc
         elif base == "blind_ledger.jsonl":
             try:
                 previous = ""
@@ -154,13 +175,15 @@ def _validate_staged_payloads(stage_files, entries):
                             raise ValueError("第%s行哈希链无效" % index)
                         previous = item["hash"]
                 head_name = name + ".head"
-                if head_name in entries:
+                if previous:
+                    if head_name not in entries:
+                        raise ValueError("非空台账缺少末端锚点")
                     head_path = os.path.join(stage_files, *head_name.split("/"))
                     with open(head_path, "r", encoding="utf-8") as stream:
                         if stream.read().strip() != previous:
                             raise ValueError("台账末端锚点不匹配")
-                elif previous:
-                    raise ValueError("非空台账缺少末端锚点")
+                elif head_name in entries:
+                    raise ValueError("空台账不应存在末端锚点")
             except Exception as exc:
                 raise ValueError("备份盲测台账内容无效：" + name + "；" + str(exc)) from exc
 
