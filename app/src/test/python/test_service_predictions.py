@@ -286,5 +286,59 @@ class PredictionServiceTests(unittest.TestCase):
         self.assertEqual(len(digest), 64)
 
 
+    def test_audit_keeps_number_settlement_when_actual_draw_date_is_missing(self):
+        draw = self._draw(2026364, "", 7)
+        engine.save_history([draw])
+        pred = self._prediction(2026364, "2026-12-30", 7)
+        engine.save_predictions([pred])
+
+        result = service.audit_predictions()
+        self.assertEqual(result["checked"], 1)
+        self.assertEqual(result["number_hit_count"], 1)
+        self.assertEqual(result["zodiac_checked_count"], 0)
+        self.assertEqual(result["zodiac_unavailable_count"], 1)
+        self.assertIsNone(result["zodiac_hit_rate"])
+        self.assertIsNone(result["latest"][0]["zodiac_hit"])
+        saved = engine.load_predictions()[0]
+        self.assertTrue(saved["audit"]["number_hit"])
+        self.assertIsNone(saved["audit"]["zodiac_hit"])
+
+    def test_prediction_service_requires_real_date_on_latest_draw(self):
+        engine.save_history([self._draw(2026363, "", 7)])
+        result = service.generate_next_prediction()
+        self.assertFalse(result["ok"])
+        self.assertFalse(result["generated"])
+        self.assertIn("开奖日期缺失", result["message"])
+
+    def test_prediction_service_preserves_but_rejects_malformed_existing_forecast(self):
+        engine.save_history([self._draw(2026363, "2026-12-29", 7)])
+        bad = self._prediction(2026364, "2026-12-30", 7)
+        bad["numbers"] = [1, 2, 3]
+        engine.save_predictions([bad])
+
+        result = service.generate_next_prediction()
+        self.assertFalse(result["ok"])
+        self.assertTrue(result["existing"])
+        self.assertIn("格式校验失败", result["message"])
+        self.assertEqual(engine.load_predictions(), [bad])
+
+    def test_sync_audit_failure_blocks_new_prediction_but_reports_sync_success(self):
+        sync_result = {
+            "added": 0, "total": 1, "latest_issue": 2026363,
+            "remote_records": 1, "source_url": "https://example.invalid",
+            "source_hash": "a" * 64, "conflicts": [],
+            "history_audit": {"overlap_dates": 1, "number_conflict_count": 0,
+                              "local_only_date_count": 0, "remote_only_date_count": 0},
+        }
+        with patch.object(engine, "auto_update_history", return_value=sync_result), \
+             patch.object(service, "audit_predictions", side_effect=RuntimeError("audit state invalid")), \
+             patch.object(service, "generate_next_prediction") as prediction:
+            result = service.sync_remote_data()
+        self.assertTrue(result["ok"])
+        self.assertFalse(result["audit"]["ok"])
+        self.assertFalse(result["prediction"]["ok"])
+        prediction.assert_not_called()
+
+
 if __name__ == "__main__":
     unittest.main(verbosity=2)
