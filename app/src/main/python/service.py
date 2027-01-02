@@ -708,9 +708,13 @@ def _restore_backup_source(source):
             ).encode("utf-8")).hexdigest()
             archive_destination = os.path.join(archive_root, archive_id)
             if os.path.lexists(archive_destination):
+                shutil.rmtree(staging, ignore_errors=True)
+                staging = None
                 return {"ok": True, "legacy": True, "restored_files": len(entries),
                         "message": "该旧版迁移包已归档；现用历史、预测和权重均未改动。"}
             os.replace(stage_files, archive_destination)
+            shutil.rmtree(staging, ignore_errors=True)
+            staging = None
             return {"ok": True, "legacy": True, "restored_files": len(entries),
                     "message": "旧版数据已独立归档；未覆盖现用历史、预测记录或正式权重。"}
 
@@ -781,13 +785,18 @@ def _restore_backup_source(source):
         raise
     finally:
         if staging and os.path.isdir(staging) and not rollback_errors:
-            try:
-                with open(os.path.join(staging, "journal.json"), "r", encoding="utf-8") as stream:
-                    state = json.load(stream).get("state")
-                if state in ("committed", "applying"):
-                    shutil.rmtree(staging, ignore_errors=True)
-            except Exception:
-                pass
+            journal_path = os.path.join(staging, "journal.json")
+            if not os.path.exists(journal_path):
+                # No journal means live-file replacement had not started.
+                shutil.rmtree(staging, ignore_errors=True)
+            else:
+                try:
+                    with open(journal_path, "r", encoding="utf-8") as stream:
+                        state = json.load(stream).get("state")
+                    if state in ("committed", "applying"):
+                        shutil.rmtree(staging, ignore_errors=True)
+                except Exception:
+                    pass
 
 
 def _json_call(method, *args):
