@@ -108,7 +108,10 @@ def _recover_incomplete_restores(data_dir):
             raise RuntimeError("发现异常恢复暂存路径，已停止启动：" + staging)
         journal_path = os.path.join(staging, "journal.json")
         if not os.path.isfile(journal_path):
-            raise RuntimeError("发现无恢复日志的旧暂存目录，已保留并停止启动供人工检查：" + staging)
+            # A crash before journal creation cannot have replaced live files.
+            # Preserve the staging tree in quarantine and allow normal startup.
+            _quarantine_staging(data_dir, staging)
+            continue
         try:
             with open(journal_path, "r", encoding="utf-8") as stream:
                 journal = json.load(stream)
@@ -794,6 +797,16 @@ def _restore_backup_source(source):
                     "message": "旧版数据已独立归档；未覆盖现用历史、预测记录或正式权重。"}
 
         _validate_staged_payloads(stage_files, entries)
+
+        live_ledger_path = os.path.join(_DATA_DIR, "blind_ledger.jsonl")
+        if "blind_ledger.jsonl" in entries and os.path.isfile(live_ledger_path):
+            with open(live_ledger_path, "rb") as stream:
+                live = stream.read()
+            with open(os.path.join(stage_files, "blind_ledger.jsonl"), "rb") as stream:
+                incoming = stream.read()
+            # Only an identical ledger or a strict append-only extension is safe.
+            if len(incoming) < len(live) or not incoming.startswith(live):
+                raise ValueError("备份中的盲测台账比现有台账旧或内容分叉，已拒绝恢复，现有文件未改动")
 
         # Reject file/parent collisions before modifying live data.
         for name in entries:
