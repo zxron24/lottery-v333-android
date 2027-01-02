@@ -3,7 +3,7 @@ from unittest.mock import patch
 import service, lottery_v33_3 as e
 
 def row(issue, day):
-    return {"issue": issue, "date": day + " 21:32:32", "main": [1, 2, 3, 4, 5, 6], "special": 7}
+    return {"issue": issue, "date": (day + " 21:32:32") if day else "", "main": [1, 2, 3, 4, 5, 6], "special": 7}
 
 class IssueGapTests(unittest.TestCase):
     def setUp(self):
@@ -25,13 +25,12 @@ class IssueGapTests(unittest.TestCase):
         self.assertIsNone(result["issue_gaps"][0]["missing_count"])
         self.assertIn("跨年", result["issue_gaps"][0]["reason"])
 
-    def test_existing_bad_record_is_quarantined_and_sync_continues(self):
+    def test_existing_bad_local_record_is_preserved_and_sync_continues(self):
         e.save_history([row(2026366, "2027-01-01")])
         result = self.sync([row(2027002, "2027-01-02")])
-        self.assertEqual([2027002], self.issues())
-        self.assertEqual(1, len(result["conflicts"]))
-        self.assertEqual(2026366, result["conflicts"][0]["local_issue"])
-        self.assertIn("record", result["conflicts"][0])
+        self.assertEqual([2026366, 2027002], self.issues())
+        self.assertEqual(1, result["added"])
+        self.assertEqual(2027, e.load_history()[0]["issue"] // 1000)
 
     def test_gap_is_reported_again_on_next_sync(self):
         remote = [row(2026363, "2026-12-29"), row(2027002, "2027-01-02")]
