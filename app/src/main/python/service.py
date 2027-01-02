@@ -1085,7 +1085,7 @@ def audit_predictions():
             "issue": issue, "actual_special": actual_special,
             "hit_numbers": hits, "number_hit": bool(hits),
             "predicted_zodiacs": zodiacs, "actual_zodiac": actual_zodiac,
-            "zodiac_hit": bool(zodiac_hit),
+            "zodiac_hit": zodiac_hit,
         })
 
     if updated_records:
