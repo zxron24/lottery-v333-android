@@ -87,7 +87,7 @@ class IssueGapTests(unittest.TestCase):
         e.save_history([row(202701, "2027-01-01")])
         result = service.validate_data()
         self.assertFalse(result["ok"])
-        self.assertIn("短期号必须在1—366范围内", result["date_errors"][0])
+        self.assertIn("短期号必须在1—999范围内", result["date_errors"][0])
 
     def test_full_issue_import_with_blank_historical_date_is_allowed(self):
         payload = json.dumps([row(2027001, ""), row(2027002, "2027-01-02")])

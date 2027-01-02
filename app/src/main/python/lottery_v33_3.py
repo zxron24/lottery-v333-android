@@ -1681,7 +1681,7 @@ def issue_problem(row):
 
     Historical sources may omit draws on some calendar days, so a valid issue
     sequence can be lower than the calendar day-of-year. It must never be
-    greater than that day. Legacy short IDs are limited to 1..366.
+    greater than that day. Legacy short IDs are limited to 1..999.
     """
     try:
         if not isinstance(row, dict):
