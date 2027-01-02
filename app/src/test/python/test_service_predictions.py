@@ -213,6 +213,48 @@ class PredictionServiceTests(unittest.TestCase):
         self.assertEqual(sync_meta["source_sha256"], "a" * 64)
         self.assertEqual(sync_meta["latest_issue"], 2026364)
 
+    def test_end_to_end_sync_settles_previous_and_saves_next_forecast(self):
+        previous_draw = self._draw(2026363, "2026-12-29", 9)
+        settled_draw = self._draw(2026364, "2026-12-30", 7)
+        engine.save_history([previous_draw])
+        previous_prediction = self._prediction(2026364, "2026-12-30", 7)
+        engine.save_predictions([previous_prediction])
+
+        next_prediction = self._prediction(2026365, "2026-12-31", 11)
+
+        def fake_make(rows):
+            saved = engine.load_predictions()
+            saved.append(next_prediction)
+            engine.save_predictions(saved)
+            return next_prediction
+
+        remote_rows = [previous_draw, settled_draw]
+        engine.AUTO_LAST_SOURCE_URL = "https://example.invalid/verified-draws.json"
+        with patch.object(engine, "fetch_remote_draws",
+                          return_value=(remote_rows, "b" * 64)), \
+             patch.object(engine, "make_auto_prediction", side_effect=fake_make):
+            result = service.sync_remote_data()
+
+        self.assertTrue(result["ok"])
+        self.assertEqual(result["added"], 1)
+        self.assertEqual(result["latest_issue"], 2026364)
+        self.assertEqual(result["audit"]["checked"], 1)
+        self.assertEqual(result["audit"]["number_hit_count"], 1)
+        self.assertTrue(result["prediction"]["ok"])
+        self.assertTrue(result["prediction"]["generated"])
+        self.assertEqual(result["prediction"]["issue"], 2026365)
+
+        saved = engine.load_predictions()
+        self.assertEqual(len(saved), 2)
+        settled = next(item for item in saved if engine.pred_issue(item) == 2026364)
+        generated = next(item for item in saved if engine.pred_issue(item) == 2026365)
+        self.assertTrue(settled["checked"])
+        self.assertEqual(settled["audit"]["actual_special"], 7)
+        self.assertTrue(settled["audit"]["number_hit"])
+        self.assertEqual(generated["numbers"], next_prediction["numbers"])
+        self.assertEqual([row["issue"] for row in engine.load_history()],
+                         [2026363, 2026364])
+
     def test_sync_failure_does_not_audit_or_generate_prediction(self):
         with patch.object(engine, "auto_update_history", side_effect=RuntimeError("remote source unavailable")), \
              patch.object(service, "audit_predictions") as audit, \
