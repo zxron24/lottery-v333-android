@@ -495,7 +495,7 @@ def export_backup_base64():
     total = 0
     with zipfile.ZipFile(buffer, "w", compression=zipfile.ZIP_DEFLATED) as archive:
         for root, dirs, names in os.walk(_DATA_DIR):
-            dirs[:] = [d for d in dirs if not d.startswith(".lottery_restore_")]
+            dirs[:] = [d for d in dirs if not d.startswith(".lottery_restore_") and d != "restore_quarantine"]
             for name in sorted(names):
                 if name.endswith(".tmp"):
                     continue
@@ -569,7 +569,7 @@ def export_backup_file(path):
         os.close(fd)
         with zipfile.ZipFile(temporary_path, "w", compression=zipfile.ZIP_DEFLATED) as archive:
             for root, dirs, names in os.walk(_DATA_DIR):
-                dirs[:] = [d for d in dirs if not d.startswith(".lottery_restore_")]
+                dirs[:] = [d for d in dirs if not d.startswith(".lottery_restore_") and d != "restore_quarantine"]
                 for name in sorted(names):
                     if name.endswith(".tmp"):
                         continue
@@ -799,7 +799,11 @@ def _restore_backup_source(source):
         _validate_staged_payloads(stage_files, entries)
 
         live_ledger_path = os.path.join(_DATA_DIR, "blind_ledger.jsonl")
-        if "blind_ledger.jsonl" in entries and os.path.isfile(live_ledger_path):
+        has_incoming_ledger = "blind_ledger.jsonl" in entries
+        has_incoming_head = "blind_ledger.jsonl.head" in entries
+        if has_incoming_ledger != has_incoming_head:
+            raise ValueError("备份盲测台账与末端锚点必须同时存在或同时缺失")
+        if has_incoming_ledger and os.path.isfile(live_ledger_path):
             with open(live_ledger_path, "rb") as stream:
                 live = stream.read()
             with open(os.path.join(stage_files, "blind_ledger.jsonl"), "rb") as stream:
