@@ -378,7 +378,7 @@ def export_pydroid_backup(source_dir, output_path):
 
 def main():
     parser = argparse.ArgumentParser(
-        description="只读导出Pydroid中的六合彩引擎数据，生成可由V3.3.3 Android版恢复的ZIP。"
+        description="只读导出Pydroid数据，生成V3.3.3 Android版可识别的旧版归档ZIP；导入后仅独立归档保存，不覆盖现用历史、预测记录或正式权重。"
     )
     parser.add_argument(
         "--source",
@@ -388,7 +388,7 @@ def main():
     parser.add_argument(
         "--output",
         default="/storage/emulated/0/Download/lottery-v3333-migration.zip",
-        help="迁移ZIP输出路径",
+        help="旧版迁移归档ZIP输出路径（导入新版后仅归档，不覆盖现用数据）",
     )
     args = parser.parse_args()
     result = export_pydroid_backup(args.source, args.output)
