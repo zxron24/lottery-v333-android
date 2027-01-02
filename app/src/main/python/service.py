@@ -439,6 +439,23 @@ def import_payload(payload, filename=""):
 _BACKUP_FORMAT = "lottery-v3333-full-backup"
 _LEGACY_ARCHIVE_FORMAT = "lottery-v3333-legacy-archive"
 _BACKUP_MAX_BYTES = 100 * 1024 * 1024
+_BACKUP_MAX_FILES = 4999
+
+
+def _validate_export_archive_limits(archive):
+    """Keep every generated backup within the exact limits accepted by restore."""
+    infos = archive.infolist()
+    if len(infos) > _BACKUP_MAX_FILES + 1:  # plus manifest.json
+        raise ValueError("应用数据文件数量超过恢复上限（4999个）")
+    for info in infos:
+        if info.filename == "manifest.json":
+            continue
+        if info.file_size > _BACKUP_MAX_BYTES:
+            raise ValueError("单个应用数据文件超过100MB恢复限制：" + info.filename)
+        if info.file_size and (
+                info.compress_size == 0
+                or info.file_size > max(1, info.compress_size) * 200):
+            raise ValueError("应用数据文件压缩比超过恢复安全限制：" + info.filename)
 
 
 @_synchronized
@@ -480,6 +497,8 @@ def export_backup_base64():
         archive.writestr("manifest.json", json.dumps(
             manifest, ensure_ascii=False, sort_keys=True
         ).encode("utf-8"))
+    with zipfile.ZipFile(buffer, "r") as check_archive:
+        _validate_export_archive_limits(check_archive)
     raw = buffer.getvalue()
     if len(raw) > _BACKUP_MAX_BYTES:
         raise ValueError("压缩备份文件超过100MB")
@@ -563,6 +582,8 @@ def export_backup_file(path):
             archive.writestr("manifest.json", json.dumps(
                 manifest, ensure_ascii=False, sort_keys=True
             ).encode("utf-8"))
+        with zipfile.ZipFile(temporary_path, "r") as check_archive:
+            _validate_export_archive_limits(check_archive)
         archive_size = os.path.getsize(temporary_path)
         if archive_size > _BACKUP_MAX_BYTES:
             raise ValueError("压缩备份文件超过100MB")
