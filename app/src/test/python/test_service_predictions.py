@@ -224,5 +224,67 @@ class PredictionServiceTests(unittest.TestCase):
         prediction.assert_not_called()
 
 
+    def test_remote_draw_parser_rejects_fractional_and_boolean_numbers_before_coercion(self):
+        class FakeResponse:
+            status = 200
+            def __init__(self, raw):
+                self.raw = raw
+            def __enter__(self):
+                return self
+            def __exit__(self, exc_type, exc, traceback):
+                return False
+            def read(self, limit=-1):
+                return self.raw if limit < 0 else self.raw[:limit]
+
+        base = {
+            "issue": 2027001, "date": "2027-01-01",
+            "numbers": [1, 2, 3, 4, 5, 6], "special": 7,
+        }
+        invalid_items = []
+        fractional_main = dict(base)
+        fractional_main["numbers"] = [1, 2, 3, 4, 5.5, 6]
+        invalid_items.append(fractional_main)
+        fractional_special = dict(base)
+        fractional_special["special"] = 7.5
+        invalid_items.append(fractional_special)
+        boolean_main = dict(base)
+        boolean_main["numbers"] = [1, 2, 3, 4, 5, True]
+        invalid_items.append(boolean_main)
+        boolean_special = dict(base)
+        boolean_special["special"] = True
+        invalid_items.append(boolean_special)
+
+        for item in invalid_items:
+            raw = json.dumps([item]).encode("utf-8")
+            with self.subTest(item=item), patch.object(
+                    engine.urllib.request, "urlopen", return_value=FakeResponse(raw)):
+                with self.assertRaisesRegex(RuntimeError, "无法按整数解析"):
+                    engine.fetch_remote_draws(url="https://example.invalid/draws.json")
+
+    def test_remote_draw_parser_accepts_integral_float_compatibility_values(self):
+        class FakeResponse:
+            status = 200
+            def __init__(self, raw):
+                self.raw = raw
+            def __enter__(self):
+                return self
+            def __exit__(self, exc_type, exc, traceback):
+                return False
+            def read(self, limit=-1):
+                return self.raw if limit < 0 else self.raw[:limit]
+
+        payload = [{
+            "issue": 2027001.0, "date": "2027-01-01",
+            "numbers": [1.0, 2.0, 3.0, 4.0, 5.0, 6.0], "special": 7.0,
+        }]
+        raw = json.dumps(payload).encode("utf-8")
+        with patch.object(engine.urllib.request, "urlopen", return_value=FakeResponse(raw)):
+            rows, digest = engine.fetch_remote_draws(url="https://example.invalid/draws.json")
+        self.assertEqual(rows[0]["issue"], 2027001)
+        self.assertEqual(rows[0]["main"], [1, 2, 3, 4, 5, 6])
+        self.assertEqual(rows[0]["special"], 7)
+        self.assertEqual(len(digest), 64)
+
+
 if __name__ == "__main__":
     unittest.main(verbosity=2)
