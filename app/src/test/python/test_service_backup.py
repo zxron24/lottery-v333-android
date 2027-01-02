@@ -126,50 +126,102 @@ class BackupRestoreTests(unittest.TestCase):
         with open(engine.WEIGHTS_FILE, "r", encoding="utf-8") as stream:
             self.assertEqual(json.load(stream), {"official": "keep"})
 
-    def test_pydroid_legacy_migration_archive_restores_user_data(self):
-        with tempfile.TemporaryDirectory() as source_dir:
-            history = json.dumps([self._row()], ensure_ascii=False).encode("utf-8")
-            predictions = json.dumps([{
-                "issue": 2026002, "numbers": list(range(1, 13)),
-                "zodiacs": ["鼠", "牛", "虎", "兔", "龙", "蛇"],
-            }], ensure_ascii=False).encode("utf-8")
-            with open(os.path.join(source_dir, "lottery_history_v32.json"), "wb") as f:
-                f.write(history)
-            with open(os.path.join(source_dir, "prediction_records_v32.json"), "wb") as f:
-                f.write(predictions)
-            with open(os.path.join(source_dir, "weights_official.json"), "w", encoding="utf-8") as f:
-                json.dump({"weights": {"bayes": 0.25}}, f)
-            with open(os.path.join(source_dir, "blind_ledger.jsonl"), "w", encoding="utf-8") as f:
-                f.write('{"issue":2026001}\\n')
-            with open(os.path.join(source_dir, "blind_ledger.jsonl.head"), "w", encoding="utf-8") as f:
-                f.write("ledger-head")
-            os.makedirs(os.path.join(source_dir, "lottery_backup_v32"))
-            with open(os.path.join(source_dir, "lottery_backup_v32", "snapshot.json"), "w") as f:
-                f.write('{"snapshot":true}')
-            with open(os.path.join(source_dir, "unrelated-private.txt"), "w") as f:
-                f.write("must not be exported")
+    def test_pydroid_legacy_migration_archive_never_overwrites_live_data(self):
+        engine.save_history([self._row(2026003)])
+        engine.safe_save(engine.WEIGHTS_FILE, {"weights": {"bayes": 0.91}})
+        with open(engine.HISTORY_FILE, "rb") as stream:
+            history_before = stream.read()
+        with open(engine.WEIGHTS_FILE, "rb") as stream:
+            weights_before = stream.read()
 
-            with tempfile.TemporaryDirectory() as archive_dir:
-                archive_path = os.path.join(archive_dir, "pydroid-migration.zip")
-                exported = legacy_migration.export_pydroid_backup(source_dir, archive_path)
-                self.assertTrue(exported["ok"])
-                self.assertGreaterEqual(exported["file_count"], 6)
-                with zipfile.ZipFile(archive_path, "r") as archive:
-                    names = set(archive.namelist())
-                self.assertIn("lottery_history_v33.json", names)
-                self.assertIn("prediction_records_v33.json", names)
-                self.assertIn("blind_ledger.jsonl", names)
-                self.assertIn("lottery_backup_v32/snapshot.json", names)
-                self.assertNotIn("unrelated-private.txt", names)
+        with tempfile.TemporaryDirectory() as source_dir, tempfile.TemporaryDirectory() as archive_dir:
+            with open(os.path.join(source_dir, "lottery_history_v32.json"), "w", encoding="utf-8") as f:
+                json.dump([self._row(2025001)], f)
+            with open(os.path.join(source_dir, "model_weights_v32.json"), "w", encoding="utf-8") as f:
+                json.dump({"bayes": 0.25}, f)
+            archive_path = os.path.join(archive_dir, "legacy.zip")
+            legacy_migration.export_pydroid_backup(source_dir, archive_path)
 
-                restored = service.restore_backup_file(archive_path)
-                self.assertTrue(restored["ok"], restored)
-                self.assertEqual([row["issue"] for row in engine.load_history()], [2026001])
-                self.assertEqual(len(engine.load_predictions()), 1)
-                with open(engine.LEDGER, encoding="utf-8") as f:
-                    self.assertIn('"issue":2026001', f.read())
-                with open(os.path.join(source_dir, "lottery_history_v32.json"), "rb") as f:
-                    self.assertEqual(f.read(), history)
+            restored = service.restore_backup_file(archive_path)
+            self.assertTrue(restored["ok"], restored)
+            self.assertTrue(restored.get("legacy"), restored)
+            with open(engine.HISTORY_FILE, "rb") as stream:
+                self.assertEqual(stream.read(), history_before)
+            with open(engine.WEIGHTS_FILE, "rb") as stream:
+                self.assertEqual(stream.read(), weights_before)
+            self.assertTrue(os.path.isdir(os.path.join(self.temp.name, "legacy_archive")))
+
+    def test_restore_rejects_semantically_invalid_history_with_valid_manifest(self):
+        engine.save_history([self._row(2026003)])
+        before = open(engine.HISTORY_FILE, "rb").read()
+        original = base64.b64decode(service.export_backup_base64())
+        source = io.BytesIO(original)
+        output = io.BytesIO()
+        with zipfile.ZipFile(source, "r") as zin:
+            items = [(item.filename, zin.read(item.filename)) for item in zin.infolist()]
+        manifest = json.loads(next(data for name, data in items if name == "manifest.json"))
+        payloads = {name: data for name, data in items if name != "manifest.json"}
+        payloads["lottery_history_v33.json"] = b'"garbage"'
+        for item in manifest["files"]:
+            data = payloads[item["path"]]
+            item["size"] = len(data)
+            item["sha256"] = __import__("hashlib").sha256(data).hexdigest()
+        manifest["total_bytes"] = sum(len(data) for data in payloads.values())
+        with zipfile.ZipFile(output, "w", compression=zipfile.ZIP_DEFLATED) as zout:
+            for name, data in payloads.items():
+                zout.writestr(name, data)
+            zout.writestr("manifest.json", json.dumps(manifest).encode("utf-8"))
+        result = service.restore_backup_base64(base64.b64encode(output.getvalue()).decode("ascii"))
+        self.assertFalse(result["ok"], result)
+        self.assertIn("历史内容无效", result["message"])
+        with open(engine.HISTORY_FILE, "rb") as stream:
+            self.assertEqual(stream.read(), before)
+
+    def test_restore_keyboard_interrupt_rolls_back_live_files(self):
+        engine.save_history([self._row(2026001)])
+        backup = base64.b64decode(service.export_backup_base64())
+        backup_path = os.path.join(self.temp.name, "interrupt-source.zip")
+        with open(backup_path, "wb") as stream:
+            stream.write(backup)
+        engine.save_history([self._row(2026003)])
+        with open(engine.HISTORY_FILE, "rb") as stream:
+            before = stream.read()
+        real_replace = os.replace
+        interrupted = {"done": False}
+
+        def interrupt_during_install(source, destination):
+            if (not interrupted["done"] and os.path.basename(source) == "lottery_history_v33.json"
+                    and os.path.basename(os.path.dirname(source)) == "new"):
+                interrupted["done"] = True
+                raise KeyboardInterrupt("simulated process interruption")
+            return real_replace(source, destination)
+
+        with patch("service.os.replace", side_effect=interrupt_during_install):
+            with self.assertRaises(KeyboardInterrupt):
+                service.restore_backup_file(backup_path)
+        with open(engine.HISTORY_FILE, "rb") as stream:
+            self.assertEqual(stream.read(), before)
+
+    def test_initialize_recovers_interrupted_restore_from_journal(self):
+        engine.save_history([self._row(2026001)])
+        original = open(engine.HISTORY_FILE, "rb").read()
+        staging = os.path.join(self.temp.name, ".lottery_restore_crash_test")
+        old_dir = os.path.join(staging, "old")
+        os.makedirs(old_dir)
+        with open(os.path.join(old_dir, "lottery_history_v33.json"), "wb") as stream:
+            stream.write(original)
+        with open(engine.HISTORY_FILE, "wb") as stream:
+            stream.write(b'["partially installed new state"]')
+        journal = {
+            "version": 1, "state": "applying",
+            "operations": [{"path": "lottery_history_v33.json", "existed": True}],
+        }
+        with open(os.path.join(staging, "journal.json"), "w", encoding="utf-8") as stream:
+            json.dump(journal, stream)
+        service.initialize(self.temp.name)
+        with open(engine.HISTORY_FILE, "rb") as stream:
+            self.assertEqual(stream.read(), original)
+        self.assertFalse(os.path.exists(staging))
 
     def test_pydroid_v32_official_weights_alias_is_preserved_exactly(self):
         with tempfile.TemporaryDirectory() as source_dir:
