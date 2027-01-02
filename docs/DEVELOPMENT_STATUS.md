@@ -10,7 +10,7 @@
 
 **当前工作分支：** `v333-unified`，不合并 `main`。
 
-**当前代码提交：** `1c56ac0f62c7f775e37b7f45ee131c2bea80ad6e`。随后只有文档修订提交 `0fd2bb39450e756dba85333196f445bd1d0bac06`，没有改动已测试代码。
+**当前代码提交：** `1c56ac0f62c7f775e37b7f45ee131c2bea80ad6e`。此后仅更新开发进度与迁移说明文档，运行代码未改变；CI #223 验证的代码与当前分支运行代码一致。
 
 **最新代码 CI：** Android build validation #223，run ID `53235788486`，对应代码 SHA `1c56ac0f62c7f775e37b7f45ee131c2bea80ad6e`，最终结果 **Success**。Python 完整测试 92/92 通过；Python 编译、Debug APK、x86_64 模拟器 APK、模拟器安装启动、固定签名 Release APK 构建、APK v2 签名验证和产物上传全部通过。2744 条合成记录的贝叶斯、近期频率和马尔科夫统计评分测试耗时 0.003024 秒（不代表完整机器学习训练或真实开奖回测）。正式签名证书 SHA-256：`b6d9549a0378dc71b97c2d90b470eaed508bd1f9113f506f9be633f35860c373`。Release artifact ID `18439399598`，名称 `lottery-v3333-android-signed-release-1c56ac0f62c7f775e37b7f45ee131c2bea80ad6e`。
 
