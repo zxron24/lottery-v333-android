@@ -172,6 +172,30 @@ class PredictionServiceTests(unittest.TestCase):
         self.assertEqual(result["duplicate_issues"], [2026364])
 
 
+    def test_remote_update_reports_skipped_issue_numbers_without_fabricating_draws(self):
+        local = self._draw(2026363, "2026-12-29", 7)
+        remote = [
+            local,
+            self._draw(2026366, "2027-01-02", 8),
+        ]
+        engine.save_history([local])
+        engine.AUTO_LAST_SOURCE_URL = "https://example.invalid/verified-draws.json"
+        with patch.object(engine, "experiment", return_value=(False, None)):
+            result = engine.auto_update_history(
+                [local], fetcher=lambda: (remote, "c" * 64))
+        self.assertEqual(result["added"], 1)
+        self.assertEqual([r["issue"] for r in engine.load_history()],
+                         [2026363, 2026366])
+        self.assertEqual(result["issue_gaps"], [{
+            "after_issue": 2026363, "expected_issue": 2026364,
+            "actual_issue": 2026366, "missing_count": 2,
+        }])
+
+    def test_issue_gap_check_accepts_year_rollover_when_consecutive(self):
+        previous = self._draw(2026365, "2026-12-31")
+        next_row = self._draw(2027001, "2027-01-01")
+        self.assertEqual(engine.detect_issue_gaps(previous, [next_row]), [])
+
     def test_remote_update_is_idempotent_and_quarantines_conflicts_without_rewriting_local_draws(self):
         local = self._draw(2026363, "2026-12-29", 7)
         conflicting_same_day = self._draw(2026363, "2026-12-29", 8)
