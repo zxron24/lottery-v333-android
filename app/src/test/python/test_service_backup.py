@@ -164,6 +164,21 @@ class BackupRestoreTests(unittest.TestCase):
         finally:
             output_dir.cleanup()
 
+    def test_backup_history_validation_rejects_chronology_reversal_but_allows_blanks(self):
+        first = self._row(2027001)
+        first["date"] = ""
+        second = self._row(2027002)
+        second["date"] = "2027-01-05"
+        third = self._row(2027003)
+        third["date"] = "2027-01-03"
+        history_path = os.path.join(self.temp.name, "lottery_history_v33.json")
+        with open(history_path, "w", encoding="utf-8") as stream:
+            json.dump([first, second, third], stream)
+        with self.assertRaisesRegex(ValueError, "日期重复或倒序"):
+            service._validate_staged_payloads(
+                self.temp.name, ["lottery_history_v33.json"]
+            )
+
     def test_backup_round_trip_preserves_blank_date_historical_rows(self):
         short = {
             "issue": 499, "date": "",

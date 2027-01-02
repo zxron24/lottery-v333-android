@@ -157,6 +157,11 @@ def _validate_staged_payloads(stage_files, entries):
                     if record["issue"] in seen_issues:
                         raise ValueError("历史存在重复期号：%s" % record["issue"])
                     seen_issues.add(record["issue"])
+                # Blank historical dates remain valid, but all supplied dates
+                # must still be strictly increasing in issue order.
+                _check_import_dates([
+                    engine.normalize_record(item) for item in rows
+                ])
             except Exception as exc:
                 raise ValueError("备份历史内容无效：" + name + "；" + str(exc)) from exc
         elif base in ("weights_official.json", "model_weights_v32.json"):
