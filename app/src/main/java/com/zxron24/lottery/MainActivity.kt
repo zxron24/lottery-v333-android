@@ -86,7 +86,69 @@ class MainActivity : Activity() {
                 "联网同步异常：" + e.toString()
             }
             runOnUiThread {
-                output.text = "联网同步结果\n$result\n\n数据仍保存在本应用私有目录。"
+                val display = try {
+                    val data = org.json.JSONObject(result)
+                    if (!data.optBoolean("ok")) {
+                        "联网同步失败\n" + data.optString("message", result)
+                    } else {
+                        buildString {
+                            append("联网开奖同步与预测闭环\n")
+                            append("同步状态：成功\n")
+                            append("本次新增：").append(data.optInt("added")).append(" 期\n")
+                            append("本地累计：").append(data.optInt("total")).append(" 期\n")
+                            append("最新期号：").append(data.optLong("latest_issue")).append("\n")
+                            append("远程记录：").append(data.optInt("remote_records")).append(" 条\n")
+                            append("数据源：").append(data.optString("source")).append("\n")
+                            append("数据源地址：").append(data.optString("source_url")).append("\n")
+                            append("来源 SHA-256：").append(data.optString("source_sha256")).append("\n")
+                            val historyAudit = data.optJSONObject("history_audit")
+                            if (historyAudit != null) {
+                                append("\n历史交叉核验：\n")
+                                append("重叠日期：").append(historyAudit.optInt("overlap_dates"))
+                                    .append("；号码一致：").append(historyAudit.optInt("matched_records"))
+                                    .append("；号码冲突：").append(historyAudit.optInt("number_conflict_count"))
+                                    .append("；期号不一致：").append(historyAudit.optInt("issue_mismatch_count")).append("\n")
+                                append("本地单边日期：").append(historyAudit.optInt("local_only_date_count"))
+                                    .append("；远程单边日期：").append(historyAudit.optInt("remote_only_date_count")).append("\n")
+                            }
+                            append("隔离冲突记录：").append(data.optInt("conflicts")).append(" 条\n")
+                            val audit = data.optJSONObject("audit")
+                            if (audit != null) {
+                                append("\n预测开奖核对：\n")
+                                append("已核对：").append(audit.optInt("checked")).append(" 期；十二码命中：")
+                                    .append(audit.optInt("number_hit_count")).append(" 期；六肖命中：")
+                                    .append(audit.optInt("zodiac_hit_count")).append(" 期\n")
+                            }
+                            val prediction = data.optJSONObject("prediction")
+                            if (prediction != null) {
+                                append("\n下一期预测：\n")
+                                if (prediction.optBoolean("ok")) {
+                                    append(if (prediction.optBoolean("generated")) "本次新生成并保存" else "已有预测记录，未覆盖")
+                                        .append("；目标期号：").append(prediction.optLong("issue")).append("\n")
+                                    append("十二码：")
+                                    val numbers = prediction.optJSONArray("numbers")
+                                    if (numbers != null) for (i in 0 until numbers.length()) {
+                                        append(String.format(java.util.Locale.US, "%02d ", numbers.optInt(i)))
+                                    }
+                                    append("\n六肖：")
+                                    val zodiacs = prediction.optJSONArray("zodiacs")
+                                    if (zodiacs != null) for (i in 0 until zodiacs.length()) {
+                                        append(zodiacs.optString(i)).append(if (i == zodiacs.length() - 1) "" else "、")
+                                    }
+                                    append("\n")
+                                } else {
+                                    append("本次未生成：").append(prediction.optString("message")).append("\n")
+                                }
+                            }
+                            append("\n").append(data.optString("message"))
+                            append("\n\n预测内容为统计模型候选，不代表中奖保证。")
+                            append("\n数据仍保存在本应用私有目录。")
+                        }
+                    }
+                } catch (e: Exception) {
+                    "联网同步结果\n$result\n\n数据仍保存在本应用私有目录。"
+                }
+                output.text = display
             }
         }
     }
