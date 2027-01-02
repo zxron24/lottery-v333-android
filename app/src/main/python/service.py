@@ -930,8 +930,12 @@ def sync_remote_data():
                       "message": "预测核对未完成，本次停止自动生成新预测以避免审计状态不明"}
     history_audit = result.get("history_audit", {})
     issue_gaps = result.get("issue_gaps", [])
-    gap_message = ("；检测到%s处期号缺口，请核对数据源完整性" % len(issue_gaps)
-                   if issue_gaps else "；期号连续性检查通过")
+    if issue_gaps:
+        gap_message = "；全部历史中有%s处期号缺口或异常，请核对数据" % len(issue_gaps)
+    elif result.get("total"):
+        gap_message = "；期号连续性检查通过"
+    else:
+        gap_message = "；无历史记录，未检查期号连续性"
     return {"ok": True, "added": result["added"], "total": result["total"],
             "latest_issue": result["latest_issue"],
             "remote_records": result.get("remote_records", 0),

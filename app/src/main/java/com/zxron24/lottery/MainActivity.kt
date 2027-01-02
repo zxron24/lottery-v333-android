@@ -113,16 +113,25 @@ class MainActivity : Activity() {
                             }
                             append("隔离冲突记录：").append(data.optInt("conflicts")).append(" 条\n")
                             val issueGaps = data.optJSONArray("issue_gaps")
-                            if (issueGaps != null && issueGaps.length() > 0) {
-                                append("期号连续性警告：发现").append(issueGaps.length())
-                                    .append("处缺口；未补造缺失开奖，请核对数据源。\n")
-                                for (i in 0 until issueGaps.length()) {
+                            if (issueGaps == null) {
+                                append("期号连续性：未检查\\n")
+                            } else if (issueGaps.length() > 0) {
+                                append("期号连续性警告：全部历史中有").append(issueGaps.length())
+                                    .append("处缺口或异常；未补造缺失开奖，请核对数据。\\n")
+                                for (i in 0 until minOf(issueGaps.length(), 20)) {
                                     val gap = issueGaps.optJSONObject(i) ?: continue
-                                    append("缺口：应有 ").append(gap.optLong("expected_issue"))
-                                        .append("，实际出现 ").append(gap.optLong("actual_issue")).append("\n")
+                                    if (gap.has("reason")) {
+                                        append("异常期号 ").append(gap.optLong("actual_issue"))
+                                            .append("：").append(gap.optString("reason")).append("\\n")
+                                    } else {
+                                        append("缺口：应有 ").append(gap.optLong("expected_issue"))
+                                            .append("，实际出现 ").append(gap.optLong("actual_issue"))
+                                            .append("，缺 ").append(gap.optInt("missing_count")).append(" 期\\n")
+                                    }
                                 }
+                                if (issueGaps.length() > 20) append("其余缺口未逐条显示。\\n")
                             } else {
-                                append("期号连续性：未发现缺口\n")
+                                append("期号连续性：未发现缺口\\n")
                             }
                             val audit = data.optJSONObject("audit")
                             if (audit != null) {

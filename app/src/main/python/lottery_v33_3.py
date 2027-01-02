@@ -1673,30 +1673,49 @@ def audit_remote_history(local_rows, remote_rows):
     }
 
 
+def _year_days(year):
+    return datetime(year, 12, 31).timetuple().tm_yday
+
+
+def issue_problem(row):
+    """YYYYNNN期号与日期是否自相矛盾；短期号不检查。返回原因或None。"""
+    issue = int(row["issue"])
+    if issue < 1000000:
+        return None
+    year, seq = divmod(issue, 1000)
+    if not 1 <= year <= 9999 or not 1 <= seq <= _year_days(year):
+        return "期号超出该年度范围"
+    date = parse_date(row.get("date"))
+    if date and date.year != year:
+        return "期号年份与开奖日期年份不一致"
+    return None
+
+
 def detect_issue_gaps(previous_row, new_rows):
-    """Return missing issue ranges between the local tip and newly accepted remote rows."""
+    """列出缺口和异常期号；只读，遇到异常数据也不抛出异常。"""
     gaps = []
-    previous = dict(previous_row)
-    for row in sorted(new_rows, key=lambda item: int(item["issue"])):
-        expected = next_issue_id([previous])
+    previous = None
+    for row in sorted([previous_row] + list(new_rows), key=lambda r: int(r["issue"])):
         actual = int(row["issue"])
-        if actual != expected:
-            if actual > expected:
-                gaps.append({
-                    "after_issue": int(previous["issue"]),
-                    "expected_issue": int(expected),
-                    "actual_issue": actual,
-                    "missing_count": actual - expected if actual // 1000 == expected // 1000 else None,
-                })
-            else:
-                gaps.append({
-                    "after_issue": int(previous["issue"]),
-                    "expected_issue": int(expected),
-                    "actual_issue": actual,
-                    "missing_count": None,
-                    "reason": "远程新增期号顺序异常",
-                })
-        previous = dict(row)
+        problem = issue_problem(row)
+        expected = None
+        if previous is not None:
+            year, seq = divmod(previous, 1000)
+            expected = previous + 1
+            if previous >= 1000000 and seq >= _year_days(year):
+                expected = (year + 1) * 1000 + 1
+        if problem:
+            gaps.append({"after_issue": previous, "expected_issue": expected,
+                         "actual_issue": actual, "missing_count": None, "reason": problem})
+            continue
+        if expected is not None and actual > expected:
+            missing, cursor = 0, expected
+            while cursor // 1000 < actual // 1000 and actual >= 1000000:
+                missing += _year_days(cursor // 1000) - cursor % 1000 + 1
+                cursor = (cursor // 1000 + 1) * 1000 + 1
+            gaps.append({"after_issue": previous, "expected_issue": expected,
+                         "actual_issue": actual, "missing_count": missing + actual - cursor})
+        previous = actual
     return gaps
 
 
@@ -1710,6 +1729,11 @@ def merge_remote_history(local_rows, remote_rows):
     AUTO_CONFLICTS = []
     local = {int(r["issue"]): dict(r) for r in local_rows}
     remote = {int(r["issue"]): dict(r) for r in remote_rows}
+    for issue in list(remote):
+        problem = issue_problem(remote[issue])
+        if problem:
+            AUTO_CONFLICTS.append({"remote_issue": issue, "reason": problem + "，已隔离"})
+            del remote[issue]
     local_values = list(local.values())
     if not local_values:
         result = sorted(remote.values(), key=lambda x: x["issue"])
@@ -1793,16 +1817,7 @@ def auto_update_history(rows=None, fetcher=None):
     remote_rows, source_hash = fetcher()
     history_audit = audit_remote_history(rows, remote_rows)
     merged, added = merge_remote_history(rows, remote_rows)
-    issue_gaps = []
-    if rows:
-        latest_local = max(rows, key=lambda item: int(item["issue"]))
-        latest_date = parse_date(latest_local.get("date"))
-        new_rows = [row for row in merged
-                    if int(row["issue"]) not in {int(item["issue"]) for item in rows}
-                    and parse_date(row.get("date")) is not None
-                    and latest_date is not None
-                    and parse_date(row.get("date")).date() > latest_date.date()]
-        issue_gaps = detect_issue_gaps(latest_local, new_rows)
+    issue_gaps = detect_issue_gaps(merged[0], merged[1:]) if merged else []
     if added:
         save_history(merged)
     # 保存只读历史对照报告；不覆盖本地号码，也不触碰盲测台账。

@@ -176,10 +176,10 @@ class PredictionServiceTests(unittest.TestCase):
 
 
     def test_remote_update_reports_skipped_issue_numbers_without_fabricating_draws(self):
-        local = self._draw(2026363, "2026-12-29", 7)
+        local = self._draw(2026362, "2026-12-28", 7)
         remote = [
             local,
-            self._draw(2026366, "2027-01-02", 8),
+            self._draw(2026365, "2026-12-31", 8),
         ]
         engine.save_history([local])
         engine.AUTO_LAST_SOURCE_URL = "https://example.invalid/verified-draws.json"
@@ -188,10 +188,10 @@ class PredictionServiceTests(unittest.TestCase):
                 [local], fetcher=lambda: (remote, "c" * 64))
         self.assertEqual(result["added"], 1)
         self.assertEqual([r["issue"] for r in engine.load_history()],
-                         [2026363, 2026366])
+                         [2026362, 2026365])
         self.assertEqual(result["issue_gaps"], [{
-            "after_issue": 2026363, "expected_issue": 2026364,
-            "actual_issue": 2026366, "missing_count": 2,
+            "after_issue": 2026362, "expected_issue": 2026363,
+            "actual_issue": 2026365, "missing_count": 2,
         }])
 
     def test_issue_gap_check_accepts_year_rollover_when_consecutive(self):
