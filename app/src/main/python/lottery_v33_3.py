@@ -240,6 +240,8 @@ def next_issue_id(rows):
             raise ValueError("最新记录的期号年份与开奖日期年份不一致，停止生成预测")
         if last_date and (last_date + timedelta(days=1)).year > issue_year:
             return (issue_year + 1) * 1000 + 1
+    elif last_date and (last_date + timedelta(days=1)).year > last_date.year:
+        raise ValueError("旧版短期号历史已跨年；请先转换为完整YYYYNNN期号，再生成下一期预测")
     return issue + 1
 
 
@@ -1678,41 +1680,78 @@ def _year_days(year):
 
 
 def issue_problem(row):
-    """YYYYNNN期号与日期是否自相矛盾；短期号不检查。返回原因或None。"""
-    issue = int(row["issue"])
+    """Validate a full YYYYNNN issue against its year and calendar-day sequence."""
+    try:
+        if not isinstance(row, dict):
+            return "记录格式无效"
+        issue = int(row["issue"])
+    except (KeyError, TypeError, ValueError, OverflowError):
+        return "期号格式无效"
     if issue < 1000000:
         return None
     year, seq = divmod(issue, 1000)
-    if not 1 <= year <= 9999 or not 1 <= seq <= _year_days(year):
+    if not 1 <= year <= 9999:
+        return "期号年份无效"
+    try:
+        year_days = _year_days(year)
+    except (ValueError, OverflowError):
+        return "期号年份无效"
+    if not 1 <= seq <= year_days:
         return "期号超出该年度范围"
     date = parse_date(row.get("date"))
-    if date and date.year != year:
-        return "期号年份与开奖日期年份不一致"
+    if date:
+        if date.year != year:
+            return "期号年份与开奖日期年份不一致"
+        if seq != date.timetuple().tm_yday:
+            return "期号序号与开奖日期在年度中的日序不一致"
     return None
 
 
 def detect_issue_gaps(previous_row, new_rows):
-    """列出缺口和异常期号；只读，遇到异常数据也不抛出异常。"""
+    """列出缺口和异常期号；格式错误或短长号混合时不抛出异常。"""
     gaps = []
     previous = None
-    for row in sorted([previous_row] + list(new_rows), key=lambda r: int(r["issue"])):
-        actual = int(row["issue"])
+    rows = [previous_row] + list(new_rows)
+    def sort_key(row):
+        try:
+            return (0, int(row["issue"]))
+        except (KeyError, TypeError, ValueError, OverflowError, AttributeError):
+            return (1, 0)
+    for row in sorted(rows, key=sort_key):
+        try:
+            actual = int(row["issue"]) if isinstance(row, dict) else None
+        except (KeyError, TypeError, ValueError, OverflowError):
+            actual = None
+        if actual is None:
+            gaps.append({"after_issue": previous, "expected_issue": None,
+                         "actual_issue": None, "missing_count": None,
+                         "reason": "期号格式无效"})
+            continue
         problem = issue_problem(row)
         expected = None
         if previous is not None:
-            year, seq = divmod(previous, 1000)
-            expected = previous + 1
-            if previous >= 1000000 and seq >= _year_days(year):
-                expected = (year + 1) * 1000 + 1
+            previous_is_full = previous >= 1000000
+            actual_is_full = actual >= 1000000
+            # Short legacy IDs have no encoded year. Never run YYYYNNN rollover
+            # arithmetic across a short/full boundary.
+            if previous_is_full == actual_is_full:
+                if previous_is_full:
+                    year, seq = divmod(previous, 1000)
+                    expected = previous + 1
+                    if seq >= _year_days(year):
+                        expected = (year + 1) * 1000 + 1
+                else:
+                    expected = previous + 1
         if problem:
             gaps.append({"after_issue": previous, "expected_issue": expected,
                          "actual_issue": actual, "missing_count": None, "reason": problem})
             continue
         if expected is not None and actual > expected:
             missing, cursor = 0, expected
-            while cursor // 1000 < actual // 1000 and actual >= 1000000:
-                missing += _year_days(cursor // 1000) - cursor % 1000 + 1
-                cursor = (cursor // 1000 + 1) * 1000 + 1
+            if actual >= 1000000:
+                while cursor // 1000 < actual // 1000:
+                    missing += _year_days(cursor // 1000) - cursor % 1000 + 1
+                    cursor = (cursor // 1000 + 1) * 1000 + 1
             gaps.append({"after_issue": previous, "expected_issue": expected,
                          "actual_issue": actual, "missing_count": missing + actual - cursor})
         previous = actual

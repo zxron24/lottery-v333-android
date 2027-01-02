@@ -409,5 +409,18 @@ class PredictionServiceTests(unittest.TestCase):
         prediction.assert_not_called()
 
 
+
+    def test_import_rejects_impossible_issue_sequence_without_writing(self):
+        row = self._draw(2026366, "2027-01-01")
+        result = service.import_payload(json.dumps([row]), "history.json")
+        self.assertFalse(result["ok"])
+        self.assertEqual([], engine.load_history())
+        self.assertIn("期号", result["message"])
+
+    def test_legacy_short_issue_at_year_end_requires_conversion(self):
+        rows = [self._draw(365, "2026-12-31")]
+        with self.assertRaisesRegex(ValueError, "转换为完整YYYYNNN"):
+            engine.next_issue_id(rows)
+
 if __name__ == "__main__":
     unittest.main(verbosity=2)

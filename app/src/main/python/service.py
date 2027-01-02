@@ -383,6 +383,9 @@ def _canonical_import_row(item, index):
     if date_value and not engine.parse_date(date_value):
         raise ValueError("第%s行开奖日期格式错误" % index)
     engine.validate_record(normalized)
+    issue_problem = engine.issue_problem(normalized)
+    if issue_problem:
+        raise ValueError("第%s行期号无效：%s" % (index, issue_problem))
     return normalized
 
 
