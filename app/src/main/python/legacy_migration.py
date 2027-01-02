@@ -7,6 +7,7 @@ import argparse
 import hashlib
 import io
 import json
+import math
 import os
 import stat
 import tempfile
@@ -81,14 +82,21 @@ def _validate_json_source(path, target_name):
                 issue = int(str(row.get("issue", row.get("期号", ""))).replace("第", "").replace("期", "").strip())
                 main_raw = row.get("main", row.get("numbers", row.get("平码", [])))
                 special_raw = row.get("special", row.get("特码"))
-                if isinstance(special_raw, bool) or isinstance(special_raw, float):
+                if isinstance(special_raw, bool):
                     raise ValueError("特码不是整数")
+                if isinstance(special_raw, float):
+                    if not math.isfinite(special_raw) or not special_raw.is_integer():
+                        raise ValueError("特码包含小数")
+                    special_raw = int(special_raw)
                 if isinstance(main_raw, str):
                     main_raw = [x for x in main_raw.replace("，", ",").replace(" ", ",").split(",") if x]
                 elif not isinstance(main_raw, list):
                     raise ValueError("平码不是列表")
-                if any(isinstance(n, bool) or isinstance(n, float) for n in main_raw):
-                    raise ValueError("平码包含布尔值或小数")
+                if any(isinstance(n, bool) for n in main_raw):
+                    raise ValueError("平码包含布尔值")
+                if any(isinstance(n, float) and (
+                        not math.isfinite(n) or not n.is_integer()) for n in main_raw):
+                    raise ValueError("平码包含小数")
                 main = [int(x) for x in main_raw]
                 special = int(special_raw)
             except Exception as exc:
