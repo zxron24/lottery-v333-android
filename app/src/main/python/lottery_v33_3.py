@@ -1781,6 +1781,8 @@ def merge_remote_history(local_rows, remote_rows):
     for row in local_rows:
         issue = int(row["issue"])
         problem = issue_problem(row)
+        if not problem and issue >= 1000000 and parse_date(row.get("date")) is None:
+            problem = "完整期号缺少有效开奖日期"
         if problem:
             AUTO_CONFLICTS.append({
                 "local_issue": issue, "reason": problem + "，本地异常记录已隔离",
@@ -1791,6 +1793,8 @@ def merge_remote_history(local_rows, remote_rows):
     remote = {int(r["issue"]): dict(r) for r in remote_rows}
     for issue in list(remote):
         problem = issue_problem(remote[issue])
+        if not problem and issue >= 1000000 and parse_date(remote[issue].get("date")) is None:
+            problem = "完整期号缺少有效开奖日期"
         if problem:
             AUTO_CONFLICTS.append({
                 "remote_issue": issue, "reason": problem + "，已隔离",
@@ -1884,10 +1888,28 @@ def auto_update_history(rows=None, fetcher=None):
     if added or merged != rows:
         save_history(merged)
     # 保存只读历史对照报告；不覆盖本地号码，也不触碰盲测台账。
+    previous_items = []
+    try:
+        previous_report = safe_load(AUTO_CONFLICT_FILE, {})
+        if isinstance(previous_report, dict) and isinstance(previous_report.get("items"), list):
+            previous_items = previous_report["items"]
+    except Exception:
+        # A damaged conflict report must not block verified draw synchronization.
+        previous_items = []
+    combined_items = []
+    seen_conflicts = set()
+    for item in previous_items + list(AUTO_CONFLICTS):
+        if not isinstance(item, dict):
+            continue
+        key = json.dumps(item, ensure_ascii=False, sort_keys=True, separators=(",", ":"))
+        if key not in seen_conflicts:
+            seen_conflicts.add(key)
+            combined_items.append(item)
+    combined_items = combined_items[-2000:]
     conflict_report = {
         "updated_at": datetime.now(CN).isoformat(),
-        "count": len(AUTO_CONFLICTS),
-        "items": list(AUTO_CONFLICTS)
+        "count": len(combined_items),
+        "items": combined_items
     }
     safe_save(AUTO_CONFLICT_FILE, conflict_report)
     meta = {

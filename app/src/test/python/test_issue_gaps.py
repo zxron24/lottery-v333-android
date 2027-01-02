@@ -85,6 +85,38 @@ class IssueGapTests(unittest.TestCase):
         self.assertEqual(1, len(result))
         self.assertIn("reason", result[0])
 
+    def test_fetch_remote_quarantines_bad_row_before_date_order_check(self):
+        class FakeResponse:
+            status = 200
+            def __init__(self, raw):
+                self.raw = raw
+            def __enter__(self):
+                return self
+            def __exit__(self, exc_type, exc, traceback):
+                return False
+            def read(self, limit=-1):
+                return self.raw if limit < 0 else self.raw[:limit]
+
+        local = row(2027001, "2027-01-01")
+        payload = [
+            local,
+            row(2027002, "2027-01-02"),
+            row(2027300, "2027-01-02"),
+            row(2027003, "2027-01-03"),
+        ]
+        e.save_history([local])
+        raw = json.dumps(payload).encode("utf-8")
+        with unittest.mock.patch.object(e.urllib.request, "urlopen",
+                                        return_value=FakeResponse(raw)):
+            result = e.auto_update_history(
+                e.load_history(),
+                fetcher=lambda: e.fetch_remote_draws(url="https://example.invalid/draws.json"))
+        self.assertEqual([2027001, 2027002, 2027003], self.issues())
+        self.assertEqual(2, result["added"])
+        self.assertEqual(1, len(result["conflicts"]))
+        self.assertEqual(2027300, result["conflicts"][0]["remote_issue"])
+        self.assertEqual(payload[2], result["conflicts"][0]["record"])
+
     def test_short_full_boundary_is_not_reported_as_continuous(self):
         result = e.detect_issue_gaps(row(365, "2026-12-31"), [row(2027001, "2027-01-01")])
         self.assertTrue(result)

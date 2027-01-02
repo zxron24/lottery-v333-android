@@ -152,6 +152,8 @@ def _validate_staged_payloads(stage_files, entries):
                         raise ValueError("第%s条记录无法解析" % index)
                     engine.validate_record(record)
                     problem = engine.issue_problem(record)
+                    if not problem and record["issue"] >= 1000000 and not engine.parse_date(record.get("date")):
+                        problem = "完整期号缺少有效开奖日期"
                     if problem:
                         raise ValueError("第%s条期号无效：%s" % (index, problem))
                     if record["issue"] in seen_issues:
