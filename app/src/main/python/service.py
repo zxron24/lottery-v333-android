@@ -62,7 +62,11 @@ def _rollback_restore(data_dir, staging, journal):
                     errors.append("回滚副本缺失：" + name)
                     continue
                 os.makedirs(os.path.dirname(destination), exist_ok=True)
-                os.replace(old_path, destination)
+                # Keep the original recovery copy until every rollback operation
+                # has completed; a repeated recovery must remain idempotent.
+                temporary = old_path + ".rollback"
+                shutil.copy2(old_path, temporary)
+                os.replace(temporary, destination)
             elif operation.get("existed") is False:
                 if os.path.lexists(destination):
                     if os.path.islink(destination) or not os.path.isfile(destination):
@@ -74,6 +78,25 @@ def _rollback_restore(data_dir, staging, journal):
         except Exception as exc:
             errors.append("%s：%s" % (name, exc))
     return errors
+
+
+def _quarantine_staging(data_dir, staging):
+    """Restore missing originals without overwriting, then preserve the whole staging tree."""
+    old = os.path.join(staging, "old")
+    if os.path.isdir(old):
+        for root, _, names in os.walk(old):
+            for name in names:
+                source = os.path.join(root, name)
+                destination = os.path.join(data_dir, os.path.relpath(source, old))
+                if not os.path.islink(source) and not os.path.lexists(destination):
+                    os.makedirs(os.path.dirname(destination), exist_ok=True)
+                    shutil.copy2(source, destination)
+    holder = os.path.join(data_dir, "restore_quarantine")
+    os.makedirs(holder, exist_ok=True)
+    target = os.path.join(holder, os.path.basename(staging).lstrip("."))
+    if os.path.lexists(target):
+        target += "_" + hashlib.sha256(staging.encode("utf-8")).hexdigest()[:8]
+    os.rename(staging, target)
 
 
 def _recover_incomplete_restores(data_dir):
@@ -107,6 +130,8 @@ def _recover_incomplete_restores(data_dir):
 
 def _validate_staged_payloads(stage_files, entries):
     for name in entries:
+        if name.startswith("legacy_archive/"):
+            continue  # Preserved legacy source files are hash/size checked, not interpreted.
         base = os.path.basename(name)
         full = os.path.join(stage_files, *name.split("/"))
         if base in ("lottery_history_v33.json", "lottery_history_v32.json", "lottery_history.json"):
@@ -499,6 +524,7 @@ def export_backup_base64():
         ).encode("utf-8"))
     with zipfile.ZipFile(buffer, "r") as check_archive:
         _validate_export_archive_limits(check_archive)
+    _validate_staged_payloads(_DATA_DIR, [item["path"] for item in files])
     raw = buffer.getvalue()
     if len(raw) > _BACKUP_MAX_BYTES:
         raise ValueError("压缩备份文件超过100MB")
@@ -584,6 +610,7 @@ def export_backup_file(path):
             ).encode("utf-8"))
         with zipfile.ZipFile(temporary_path, "r") as check_archive:
             _validate_export_archive_limits(check_archive)
+        _validate_staged_payloads(_DATA_DIR, [item["path"] for item in files])
         archive_size = os.path.getsize(temporary_path)
         if archive_size > _BACKUP_MAX_BYTES:
             raise ValueError("压缩备份文件超过100MB")
