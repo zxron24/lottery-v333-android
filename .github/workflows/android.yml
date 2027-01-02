@@ -2,7 +2,7 @@ name: Android build validation
 on:
   workflow_dispatch:
   push:
-    branches: [ main, v333-unified ] # validate unified acceptance, legacy numeric compatibility, archive safety, and signing fingerprint
+    branches: [ main, v333-unified ] # validate unified acceptance, legacy compatibility, archive safety, blind-test preservation, and signing
 concurrency:
   group: android-validation-${{ github.ref }}
   cancel-in-progress: true
