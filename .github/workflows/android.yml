@@ -91,7 +91,7 @@ jobs:
           if [ -n "${ANDROID_KEYSTORE_BASE64:-}" ] && [ -n "${ANDROID_KEYSTORE_PASSWORD:-}" ] && [ -n "${ANDROID_KEY_ALIAS:-}" ] && [ -n "${ANDROID_KEY_PASSWORD:-}" ]; then
             echo "configured=true" >> "$GITHUB_OUTPUT"
           else
-            if [ "$GITHUB_REF" = "refs/heads/v333-unified" ]; then
+            if [ "$GITHUB_REF" = "refs/heads/v333-unified" ] || [ "$GITHUB_REF" = "refs/heads/main" ]; then
               echo "The unified acceptance branch requires all four fixed release-signing secrets." >&2
               exit 1
             fi
