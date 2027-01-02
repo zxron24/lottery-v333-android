@@ -820,7 +820,10 @@ def _restore_backup_source(source):
                 try:
                     with open(journal_path, "r", encoding="utf-8") as stream:
                         state = json.load(stream).get("state")
-                    if state in ("committed", "applying"):
+                    # An applying journal may still be the only copy of the
+                    # pre-restore files. Never delete it from finally: rollback
+                    # itself may have been interrupted by BaseException.
+                    if state == "committed":
                         shutil.rmtree(staging, ignore_errors=True)
                 except Exception:
                     pass
