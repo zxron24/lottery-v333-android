@@ -193,6 +193,33 @@ def export_pydroid_backup(source_dir, output_path):
                     raise ValueError("发现不安全的备份目录路径")
                 entries[rel] = full
 
+    # Archive other data-like files without importing them into live app paths.
+    # Report every top-level item that is intentionally not included.
+    known_names = {alias for aliases in FILE_ALIASES.values() for alias in aliases}
+    known_names.update(BACKUP_DIR_ALIASES)
+    archived_paths = {os.path.realpath(path) for path in entries.values()}
+    skipped_items = list(unselected_aliases)
+    data_extensions = {
+        ".json", ".jsonl", ".csv", ".db", ".sqlite", ".sqlite3",
+        ".zip", ".pkl", ".pickle", ".joblib", ".dat", ".txt",
+    }
+    for name in sorted(os.listdir(source_dir)):
+        if name in known_names or name.startswith(".lottery-migration-"):
+            continue
+        full = os.path.join(source_dir, name)
+        if os.path.islink(full):
+            skipped_items.append({"path": name, "reason": "symbolic_link_not_followed"})
+            continue
+        if os.path.isfile(full):
+            if os.path.splitext(name)[1].lower() in data_extensions:
+                if os.path.realpath(full) not in archived_paths:
+                    entries.setdefault("legacy_unclassified/" + name, full)
+                    archived_paths.add(os.path.realpath(full))
+            else:
+                skipped_items.append({"path": name, "reason": "unsupported_file_type"})
+        elif os.path.isdir(full):
+            skipped_items.append({"path": name, "reason": "directory_not_in_backup_alias_list"})
+
     total = sum(os.path.getsize(p) for p in entries.values())
     if total > MAX_BYTES:
         raise ValueError("可迁移数据超过100MB限制")
@@ -255,7 +282,7 @@ def export_pydroid_backup(source_dir, output_path):
             manifest = {
                 "format": BACKUP_FORMAT, "version": 1,
                 "file_count": len(files), "total_bytes": written, "files": files,
-                "unrecognized_or_skipped": unselected_aliases,
+                "unrecognized_or_skipped": skipped_items,
             }
             archive.writestr("manifest.json", json.dumps(
                 manifest, ensure_ascii=False, sort_keys=True
