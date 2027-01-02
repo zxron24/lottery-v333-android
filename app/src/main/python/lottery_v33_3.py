@@ -1718,6 +1718,7 @@ def detect_issue_gaps(previous_row, new_rows):
     """列出缺口和异常期号；格式错误或短长号混合时不抛出异常。"""
     gaps = []
     previous = None
+    previous_record = None
     rows = [previous_row] + list(new_rows)
     def sort_key(row):
         try:
@@ -1743,10 +1744,26 @@ def detect_issue_gaps(previous_row, new_rows):
             # arithmetic across a short/full boundary.
             if previous_is_full == actual_is_full:
                 if previous_is_full:
-                    year, seq = divmod(previous, 1000)
-                    expected = previous + 1
-                    if seq >= _year_days(year):
-                        expected = (year + 1) * 1000 + 1
+                    previous_year = previous // 1000
+                    actual_year = actual // 1000
+                    if previous_year == actual_year:
+                        expected = previous + 1
+                    else:
+                        previous_date = parse_date(previous_record.get("date")) if previous_record else None
+                        actual_date = parse_date(row.get("date")) if isinstance(row, dict) else None
+                        consecutive_new_year = (
+                            actual_year == previous_year + 1
+                            and previous_date is not None and actual_date is not None
+                            and previous_date.month == 12 and previous_date.day == 31
+                            and actual_date.month == 1 and actual_date.day == 1
+                            and actual % 1000 == 1
+                        )
+                        if not consecutive_new_year:
+                            gaps.append({
+                                "after_issue": previous, "expected_issue": None,
+                                "actual_issue": actual, "missing_count": None,
+                                "reason": "跨年期号已重置；上一年实际末期可能早于365/366，无法按日历日推算缺口"
+                            })
                 else:
                     expected = previous + 1
         if problem:
@@ -1766,6 +1783,7 @@ def detect_issue_gaps(previous_row, new_rows):
             gaps.append({"after_issue": previous, "expected_issue": expected,
                          "actual_issue": actual, "missing_count": missing + actual - cursor})
         previous = actual
+        previous_record = row
     return gaps
 
 

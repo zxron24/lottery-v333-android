@@ -22,7 +22,8 @@ class IssueGapTests(unittest.TestCase):
         result = self.sync([row(2026366, "2027-01-01"), row(2027002, "2027-01-02")])
         self.assertEqual([2026365, 2027002], self.issues())
         self.assertEqual(1, len(result["conflicts"]))
-        self.assertEqual(1, result["issue_gaps"][0]["missing_count"])
+        self.assertIsNone(result["issue_gaps"][0]["missing_count"])
+        self.assertIn("跨年", result["issue_gaps"][0]["reason"])
 
     def test_existing_bad_record_is_quarantined_and_sync_continues(self):
         e.save_history([row(2026366, "2027-01-01")])
@@ -37,7 +38,8 @@ class IssueGapTests(unittest.TestCase):
         e.save_history(remote[:1])
         first, second = self.sync(remote), self.sync(remote)
         self.assertEqual(first["issue_gaps"], second["issue_gaps"])
-        self.assertEqual(3, second["issue_gaps"][0]["missing_count"])
+        self.assertIsNone(second["issue_gaps"][0]["missing_count"])
+        self.assertIn("跨年", second["issue_gaps"][0]["reason"])
 
     def test_empty_database_import_checks_gaps(self):
         result = self.sync([row(2026360, "2026-12-26"), row(2026363, "2026-12-29")])
@@ -66,6 +68,11 @@ class IssueGapTests(unittest.TestCase):
 
     def test_2020_skipped_draw_days_do_not_invalidate_lower_sequence(self):
         self.assertIsNone(e.issue_problem(row(2020355, "2020-12-31")))
+
+    def test_cross_year_gap_does_not_assume_previous_year_ended_at_365_or_366(self):
+        previous = row(2020355, "2020-12-31")
+        current = row(2021001, "2021-01-01")
+        self.assertEqual([], e.detect_issue_gaps(previous, [current]))
 
     def test_sequence_greater_than_calendar_day_is_rejected(self):
         self.assertIsNotNone(e.issue_problem(row(2027300, "2027-01-02")))
