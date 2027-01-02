@@ -135,6 +135,29 @@ class IssueGapTests(unittest.TestCase):
         self.assertTrue(any("不晚于本地最近有效日期" in item["reason"]
                             for item in result["conflicts"]))
 
+    def test_sync_appends_new_draw_without_rewriting_blank_date_rows(self):
+        rows = [row(2027001, ""), row(2027002, "2027-01-02")]
+        e.save_history(rows)
+        result = self.sync([row(2027001, "2027-01-01"),
+                            row(2027002, "2027-01-02"),
+                            row(2027003, "2027-01-03")])
+        self.assertEqual(1, result["added"])
+        saved = e.load_history()
+        self.assertEqual([2027001, 2027002, 2027003],
+                         [item["issue"] for item in saved])
+        self.assertEqual("", saved[0]["date"])
+
+    def test_conflict_history_is_not_truncated_at_2000(self):
+        remote = [row(year * 1000 + 500, "%04d-01-01" % year)
+                  for year in range(2027, 4028)]
+        result = self.sync(remote)
+        self.assertEqual(0, result["added"])
+        self.assertEqual(2001, len(result["conflicts"]))
+        with open(e.AUTO_CONFLICT_FILE, "r", encoding="utf-8") as stream:
+            report = json.load(stream)
+        self.assertEqual(2001, report["count"])
+        self.assertEqual(2001, len(report["items"]))
+
     def test_gap_detection_handles_malformed_issue_without_raising(self):
         result = e.detect_issue_gaps(row(2027001, "2027-01-01"), [{"date": "2027-01-02"}])
         self.assertEqual(1, len(result))
