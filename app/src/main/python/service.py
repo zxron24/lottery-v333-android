@@ -735,6 +735,10 @@ def _restore_backup_source(source):
                 staging = None
                 return {"ok": True, "legacy": True, "restored_files": len(entries),
                         "message": "该旧版迁移包已归档；现用历史、预测和权重均未改动。"}
+            with open(os.path.join(stage_files, "manifest.json"), "w", encoding="utf-8") as stream:
+                json.dump(manifest, stream, ensure_ascii=False, sort_keys=True, indent=2)
+                stream.flush()
+                os.fsync(stream.fileno())
             os.replace(stage_files, archive_destination)
             shutil.rmtree(staging, ignore_errors=True)
             staging = None
