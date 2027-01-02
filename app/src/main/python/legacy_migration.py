@@ -365,7 +365,8 @@ def export_pydroid_backup(source_dir, output_path):
         os.replace(temporary_path, output_path)
         temporary_path = None
         return {"ok": True, "file_count": len(files),
-                "total_bytes": written, "output": output_path}
+                "total_bytes": written, "output": output_path,
+                "unrecognized_or_skipped": skipped_items}
     except Exception:
         if temporary_path:
             try:
