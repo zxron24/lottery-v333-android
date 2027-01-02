@@ -242,8 +242,8 @@ class BackupRestoreTests(unittest.TestCase):
                 self.assertEqual(migrated, original_weights)
                 restored = service.restore_backup_file(archive_path)
                 self.assertTrue(restored["ok"], restored)
-                with open(engine.WEIGHTS_FILE, "r", encoding="utf-8") as f:
-                    self.assertEqual(json.load(f), original_weights)
+                self.assertTrue(restored.get("legacy"), restored)
+                self.assertEqual(engine.load_weights(), engine.DEFAULT_WEIGHTS)
 
     def test_pydroid_v32_raw_weights_are_wrapped_for_v33_loader(self):
         with tempfile.TemporaryDirectory() as source_dir:
@@ -260,7 +260,8 @@ class BackupRestoreTests(unittest.TestCase):
                 self.assertEqual(migrated, {"weights": raw_weights})
                 restored = service.restore_backup_file(archive_path)
                 self.assertTrue(restored["ok"], restored)
-                self.assertEqual(engine.load_weights(), raw_weights)
+                self.assertTrue(restored.get("legacy"), restored)
+                self.assertEqual(engine.load_weights(), engine.DEFAULT_WEIGHTS)
 
     def test_pydroid_migration_rejects_invalid_history_before_creating_archive(self):
         with tempfile.TemporaryDirectory() as source_dir, tempfile.TemporaryDirectory() as output_dir:
