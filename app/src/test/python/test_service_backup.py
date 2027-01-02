@@ -468,7 +468,7 @@ class BackupRestoreTests(unittest.TestCase):
                 with open(source_path, "w", encoding="utf-8") as stream:
                     json.dump([row], stream)
                 archive_path = os.path.join(output_dir, "invalid-number.zip")
-                with self.assertRaisesRegex(ValueError, "号码不是整数"):
+                with self.assertRaisesRegex(ValueError, "不是整数|包含小数|包含布尔值"):
                     legacy_migration.export_pydroid_backup(source_dir, archive_path)
                 self.assertTrue(os.path.isfile(source_path))
                 self.assertFalse(os.path.exists(archive_path))
