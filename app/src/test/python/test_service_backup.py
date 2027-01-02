@@ -104,6 +104,23 @@ class BackupRestoreTests(unittest.TestCase):
             "main": [1, 2, 3, 4, 5, 6], "special": 7,
         }
 
+    def test_export_rejects_archives_that_restore_would_reject(self):
+        # A highly compressible payload would exceed the restore-side 200:1
+        # ratio guard even though its uncompressed size is below 100MB.
+        payload = os.path.join(self.temp.name, "highly-compressible.bin")
+        with open(payload, "wb") as stream:
+            stream.write(b"0" * (1024 * 1024))
+        with self.assertRaisesRegex(ValueError, "压缩比超过恢复安全限制"):
+            service.export_backup_base64()
+        output_dir = tempfile.TemporaryDirectory()
+        try:
+            target = os.path.join(output_dir.name, "backup.zip")
+            with self.assertRaisesRegex(ValueError, "压缩比超过恢复安全限制"):
+                service.export_backup_file(target)
+            self.assertFalse(os.path.exists(target))
+        finally:
+            output_dir.cleanup()
+
     def test_full_backup_round_trip_restores_history_predictions_and_auxiliary_files(self):
         engine.save_history([self._row()])
         engine.save_predictions([{
