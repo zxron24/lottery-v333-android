@@ -1,4 +1,5 @@
 import json, tempfile, unittest
+from unittest.mock import patch
 import service, lottery_v33_3 as e
 
 def row(issue, day):
@@ -106,7 +107,7 @@ class IssueGapTests(unittest.TestCase):
         ]
         e.save_history([local])
         raw = json.dumps(payload).encode("utf-8")
-        with unittest.mock.patch.object(e.urllib.request, "urlopen",
+        with patch.object(e.urllib.request, "urlopen",
                                         return_value=FakeResponse(raw)):
             result = e.auto_update_history(
                 e.load_history(),
